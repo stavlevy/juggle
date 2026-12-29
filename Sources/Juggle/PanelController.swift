@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// Borderless floating panel that shows on every Space and never activates the app.
-/// Only the list takes the keyboard, and only while its search box is in use.
+/// Only the list takes the keyboard: after ⌃⌥J, or while its search box is in use.
 final class FloatingPanel: NSPanel {
     var allowsKey = false
     override var canBecomeKey: Bool { allowsKey }
@@ -51,7 +51,7 @@ final class HoverHostingView<Content: View>: NSHostingView<Content> {
         if let area { removeTrackingArea(area) }
         let a = NSTrackingArea(
             rect: bounds.insetBy(dx: hoverInset, dy: hoverInset),
-            options: [.mouseEnteredAndExited, .activeAlways],
+            options: [.mouseEnteredAndExited, .cursorUpdate, .activeAlways],
             owner: self,
             userInfo: nil
         )
@@ -68,6 +68,9 @@ final class HoverHostingView<Content: View>: NSHostingView<Content> {
         super.mouseExited(with: event)
         onHover?(false)
     }
+
+    /// AppKit asking for the pointer to be set again gets Juggle's, not its own arrow.
+    override func cursorUpdate(with event: NSEvent) { Pointer.refresh() }
 }
 
 /// What Juggle keeps on screen.
@@ -83,6 +86,13 @@ struct ToastItem: Identifiable, Equatable {
     let id = UUID()
     let session: Session
     let text: String
+
+    /// The notices that asked something of you whose session no longer waits (answered in the terminal, say, or
+    /// gone): what they ask is out of date, so they go, even under the pointer.
+    static func answered(_ items: [ToastItem], in sessions: [Session]) -> [UUID] {
+        let waiting = Set(sessions.filter { $0.status == .waiting }.map(\.id))
+        return items.filter { $0.session.status == .waiting && !waiting.contains($0.session.id) }.map(\.id)
+    }
 }
 
 /// The pop-ups next to the closed widget, newest first.
@@ -125,7 +135,7 @@ final class PanelController: ObservableObject {
     /// Where the list sits relative to the button: the list grows out of that side.
     private var listAbove = true
     /// Where the list is on screen while open (without the room around it for its shadow).
-    private var listRect = NSRect.zero
+    private(set) var listRect = NSRect.zero
     private var listDragStart: (mouse: NSPoint, widget: NSPoint, list: NSPoint, anchor: NSPoint)?
     /// The widget is on the right half of the screen: the list lines up with its right edge.
     @Published private(set) var alignRight = true
@@ -168,16 +178,20 @@ final class PanelController: ObservableObject {
             styleChanged()
         }
     }
-    /// The widget is on screen (it can be hidden from the menu bar, its own menu, or with ⌃⌥J).
+    /// The widget is on screen (it can be hidden from the menu bar or its own menu).
     @Published private(set) var widgetShown = !UserDefaults.standard.bool(forKey: "widgetHidden")
 
     private let panel: FloatingPanel
-    private let listPanel: FloatingPanel
+    let listPanel: FloatingPanel
     /// The view that holds the list. Opening and closing animate its layer, not its content.
     private var listView = NSView()
     private let toastPanel: FloatingPanel
     private let toast = ToastModel()
-    private let store: SessionStore
+    let store: SessionStore
+    /// The list while it has the keyboard (see PanelController+Keyboard.swift).
+    let keys = ListKeyboard()
+    /// "Nothing needs you" (⌃⌥N with nothing waiting).
+    let quiet = QuietNotice()
     private var collapseWork: DispatchWorkItem?
     private var toastTimers: [UUID: DispatchWorkItem] = [:]
     private let startedAt = Date()
@@ -189,7 +203,7 @@ final class PanelController: ObservableObject {
     private var overButton = false
     private var overList = false
     /// Where the round button is on screen; in side strip mode, where the closed strip is.
-    private var circleRect = NSRect.zero
+    private(set) var circleRect = NSRect.zero
     private var dragOffset = CGPoint.zero
 
     // Which screen the widget lives on, and where on it. Saved, so it stays put
@@ -229,6 +243,10 @@ final class PanelController: ObservableObject {
             p.hidesOnDeactivate = false
             p.isMovable = false
             p.appearance = NSAppearance(named: .darkAqua)
+            // The pointer over Juggle is Juggle's to set (see `Pointer`): the window's own pointer areas,
+            // which say "arrow" wherever no view asks for another, would take it back each time
+            // something under the mouse is drawn again, and the pointer would flicker.
+            p.disableCursorRects()
             return p
         }
         // A little larger than the button: the "unseen" count sits on its rim and reaches past it.
@@ -271,7 +289,7 @@ final class PanelController: ObservableObject {
         listPanel.contentView = stage
         listView = listHost
 
-        let toastHost = NSHostingView(rootView: ToastWindowView(model: toast))
+        let toastHost = HoverHostingView(rootView: ToastWindowView(model: toast))
         toastHost.sizingOptions = []
         toastPanel.contentView = toastHost
         toast.onHover = { [weak self] inside in self?.toastHoverChanged(inside) }
@@ -316,6 +334,7 @@ final class PanelController: ObservableObject {
             forName: NSApplication.didChangeScreenParametersNotification,
             object: nil, queue: .main
         ) { [weak self] _ in self?.layout() }
+        watchKeys()
 
         styleChanged()
     }
@@ -371,17 +390,30 @@ final class PanelController: ObservableObject {
         if !keepListOpen { setExpanded(!expanded) }
     }
 
-    /// Hide the whole widget, or bring it back (menu bar, keyboard shortcut, right-click menu).
+    /// Hide the whole widget, or bring it back (menu bar, right-click menu).
     /// Hidden stays hidden the next time Juggle starts: the menu bar icon brings it back.
-    func toggleVisibility() { setShown(!widgetShown) }
+    func toggleVisibility() {
+        forgetThisUse()
+        setShown(!widgetShown)
+    }
 
-    func show() { setShown(true) }
+    func show() {
+        forgetThisUse()
+        setShown(true)
+    }
 
-    private func setShown(_ shown: Bool) {
-        if widgetShown != shown {
-            widgetShown = shown
-            UserDefaults.standard.set(!shown, forKey: "widgetHidden")
-        }
+    /// The widget is hidden or shown on purpose: it no longer goes back to how it was before ⌃⌥J.
+    private func forgetThisUse() {
+        keys.shownForThisUse = false
+        keys.hideAgain?.cancel()
+        keys.hideAgain = nil
+    }
+
+    /// `remember`: the next start shows or hides it the same way (not when ⌃⌥J shows a hidden widget
+    /// for one use).
+    func setShown(_ shown: Bool, remember: Bool = true) {
+        if widgetShown != shown { widgetShown = shown }
+        if remember { UserDefaults.standard.set(!shown, forKey: "widgetHidden") }
         watchPointer(style == .strip && shown)
         if shown {
             if style == .strip { listMounted = true }
@@ -436,12 +468,14 @@ final class PanelController: ObservableObject {
     }
 
     private func storeChanged() {
+        ToastItem.answered(toast.items, in: store.sessions).forEach(dismissToast)
         layout()
+        keysFollowList()
         // The search was just cleared with the mouse already away: close as if it had left now.
         if expanded, !keepListOpen, store.query.isEmpty, !overButton, !overList, collapseWork == nil { hoverChanged() }
     }
 
-    private func setExpanded(_ value: Bool, animated: Bool = true) {
+    func setExpanded(_ value: Bool, animated: Bool = true) {
         collapseWork?.cancel()
         collapseWork = nil
         guard value != expanded, widgetShown || !value else { return }
@@ -452,7 +486,8 @@ final class PanelController: ObservableObject {
         expanded = value
         if !value { overList = false }
         switch style {
-        case .button: value ? openButtonList() : closeButtonList(animated: animated)
+        case .button:
+            if value { openButtonList() } else { closeButtonList(animated: animated) }
         case .strip: setStripOpen(value, animated: animated)
         }
     }
@@ -622,6 +657,7 @@ final class PanelController: ObservableObject {
         let sizes = store.groupSizes, loose = store.looseCount
         var rest = Metrics.header + Metrics.search + Metrics.bottom
         if store.desktopNeedsPermission { rest += Metrics.cardTop + Metrics.card }
+        if store.sharedFolder != nil { rest += Metrics.cardTop + Metrics.card }
         var scroll = Metrics.sessionsHeight(sizes, loose: loose, room: room - rest)
         let waiting = store.sessions.filter { $0.status == .waiting }.map { ($0.id, rowTop(of: $0.id)) }
         func hidden(_ top: CGFloat?) -> Bool { top.map { $0 + Metrics.row > scroll } ?? true }
@@ -808,14 +844,17 @@ final class PanelController: ObservableObject {
     }
 
     /// The saved screen if it's still connected; otherwise the main screen.
-    private var currentScreen: NSScreen? {
+    var currentScreen: NSScreen? {
         if let id = screenID, let s = NSScreen.screens.first(where: { Self.id(of: $0) == id }) { return s }
         return NSScreen.screens.first ?? NSScreen.main
     }
 
+    /// The screen the widget is on (where Juggle's own windows open, such as "Set Up Juggle").
+    var widgetScreen: NSScreen? { currentScreen }
+
     // MARK: - Layout
 
-    private func layout() {
+    func layout() {
         if dragging { return }
         guard let screen = currentScreen else { return }
         if screenID == nil { screenID = Self.id(of: screen) }
@@ -1063,8 +1102,8 @@ enum Metrics {
     static let circle: CGFloat = 56
     /// The side strip: the list's left end, as far as its icons and their margin.
     static let strip: CGFloat = symbol + 2 * margin
-    /// A pop-up beside the strip, level with its session's icon.
-    static let callout: CGFloat = 36
+    /// A pop-up beside the strip, level with its session's icon: two lines (the title, then the ask).
+    static let callout: CGFloat = 44
     /// Room around the button, inside its window, for the count that sits on its rim.
     static let badgeRoom: CGFloat = 8
     /// Between the button and the list or pop-up.
@@ -1090,7 +1129,9 @@ enum Metrics {
     static let searchField: CGFloat = 32
     /// The search box and the gap under it.
     static let search: CGFloat = searchField + 4
-    static let groupLabel: CGFloat = 26
+    /// A group's header: taller than its text, which sits at its foot, so a label is nearer its own rows
+    /// than the rows above it (25.5 pt of air above, 14 below, rows 19.5 apart) and reads as theirs.
+    static let groupLabel: CGFloat = 32
     static let row: CGFloat = 48
     /// Corner radius of what lies on the list (a row's plate, the search box, a card): half a row, so a
     /// plate's ends run round its symbol at the same distance all the way (`inner` + half a `symbol`).
