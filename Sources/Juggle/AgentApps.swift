@@ -57,6 +57,8 @@ final class AgentAppsWatcher {
         }
         backstop = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in self?.poll() }
         poll()
+        // (The first look of a newly installed copy can come back with nothing: look again soon, not in a minute.)
+        for delay in [3.0, 10, 25] { DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.poll() } }
     }
 
     /// Reads again now (the reach changed).
