@@ -57,6 +57,7 @@ extension SessionStore {
                 }
                 s.status = .thinking
                 s.failed = false
+                s.backgroundUntil = nil
             }
             clearLive(id) // (a new turn: what the last one did or asked is over)
             history.rescanSoon()
@@ -77,6 +78,7 @@ extension SessionStore {
                     s.live = ask
                 }
             case "idle_prompt"?:
+                if waitsForBackground(id, now: now) { return }
                 // "Finished about a minute ago and nothing typed since": no question. If the session
                 // still shows as working, its turn was interrupted (that sends no "Stop"): it is over,
                 // and the user, who stopped it, knows.
@@ -88,6 +90,7 @@ extension SessionStore {
                 // about a minute after a turn: not a question, so a finished session stays as it is.
                 let msg = (p.message ?? "").lowercased()
                 if msg.contains("waiting for your input") {
+                    if waitsForBackground(id, now: now) { return }
                     settle(id, payload: p, headers: headers, now: now)
                     return
                 }
@@ -105,11 +108,15 @@ extension SessionStore {
             }
             clearLive(id)
         case "Stop":
+            // (With something left running in the background, Claude goes on by itself when it ends: not done.)
+            let until = p.backgroundTasks?.awaited(from: now)
             update(id, payload: p, headers: headers, now: now) { s in
-                s.status = .done
+                s.status = until == nil ? .done : .thinking
                 s.failed = false
+                s.backgroundUntil = until
             }
             clearLive(id)
+            if until != nil { setLive(id, .doing("Waiting for a background task")) }
             history.rescanSoon() // Claude may have just named or renamed the session
         case "StopFailure":
             // The turn ended on an error (for example the API refused the request).
@@ -181,11 +188,13 @@ extension SessionStore {
         // A working session reports every tool it uses. A report that changes nothing that shows is let
         // pass, so the list is not sorted, drawn and saved again many times a second. (A session counts as
         // stalled after minutes of silence, so its clock need not be exact.)
-        let unchanged = current.map { $0.status == .thinking && !$0.failed && now.timeIntervalSince($0.lastUpdate) < 60 } ?? false
+        let goesOn = p.agentId == nil && current?.backgroundUntil != nil // (what it waited for ended)
+        let unchanged = !goesOn && current.map { $0.status == .thinking && !$0.failed && now.timeIntervalSince($0.lastUpdate) < 60 } ?? false
         if !unchanged, current?.status != .waiting || endsAsk {
             update(id, payload: p, headers: headers, now: now) { s in
                 s.status = .thinking
                 s.failed = false
+                if goesOn { s.backgroundUntil = nil }
             }
         }
         noteTool(event, p, id: id, now: now)
@@ -414,6 +423,11 @@ extension SessionStore {
             s.configDir = Profiles.shared.saw(.cli, String(path[..<range.lowerBound]))
             if s.account.isEmpty { s.account = accounts.byConfigDir[s.configDir] ?? "" }
         }
+    }
+
+    /// Its turn is over, but it goes on when what it left running in the background ends.
+    private func waitsForBackground(_ id: String, now: Date) -> Bool {
+        sessions.contains { $0.id == id && $0.status == .thinking && ($0.backgroundUntil ?? .distantPast) > now }
     }
 
     /// The session's turn is over without an answer to announce (the user interrupted it): a working

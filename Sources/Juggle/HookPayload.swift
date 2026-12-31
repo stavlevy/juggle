@@ -20,6 +20,8 @@ struct HookPayload: Decodable {
     var agentId: String?
     /// An MCP server asking something (Notification "elicitation_dialog"), when Claude Code names it.
     var mcpServerName: String?
+    /// "Stop": what the session left running in the background (Claude Code wakes it when that ends).
+    var backgroundTasks: BackgroundTasks?
     // Sent by the Chrome extension (events "ExternalStatus" and "ExternalList").
     var status: String?
     var title: String?
@@ -43,6 +45,40 @@ struct HookPayload: Decodable {
     /// and whether that was all of them (claude.ai gives at most a page).
     var allIds: [String]?
     var complete: Bool?
+}
+
+/// What a session still runs in the background as its turn ends: commands, subagents, workflows, ... Claude goes on
+/// by itself when they are over, so until then the session is not done. (Read leniently: whatever this list looks
+/// like, the Stop it came with must be heard.)
+struct BackgroundTasks: Decodable {
+    struct Item: Decodable {
+        var type: String?
+        var command: String?
+    }
+
+    var items: [Item] = []
+
+    init(from decoder: Decoder) throws { items = (try? [Item](from: decoder)) ?? [] }
+
+    /// How long a command may keep a session working: one that runs longer is likelier a server left on.
+    static let commandWait: TimeInterval = 30 * 60
+    /// The same for the rest (subagents, workflows), which end by themselves.
+    static let otherWait: TimeInterval = 3 * 3600
+
+    /// Until when the session counts as working on what it left running. Nil: it waits for nothing.
+    func awaited(from now: Date) -> Date? {
+        items.compactMap { item -> TimeInterval? in
+            guard item.type == "shell" else { return Self.otherWait }
+            return Self.staysOn(item.command ?? "") ? nil : Self.commandWait
+        }.max().map(now.addingTimeInterval)
+    }
+
+    /// Commands that run until they are stopped (a dev server, a log followed): nothing to wait for.
+    static func staysOn(_ command: String) -> Bool {
+        let stays = #"\b(npm|yarn|pnpm|bun) (run )?(dev|start|serve|watch|preview)\b|--watch\b|\btail -[fF]\b"#
+            + #"|\bhttp\.server\b|\b(runserver|uvicorn|gunicorn|nodemon|http-server|live-server)\b|\b(next|astro|rails|flask) (dev|start|run|s|server)\b"#
+        return command.range(of: stays, options: .regularExpression) != nil
+    }
 }
 
 /// One recent claude.ai chat or Claude Code session on the web, as listed by the Chrome extension.

@@ -157,6 +157,24 @@ def test_cli_session_follows_its_hooks_and_leaves_when_its_process_ends(j):
     j.wait_for("it leaves when its process ends", lambda r: sid not in r)
 
 
+def test_a_session_with_work_in_the_background_is_not_done(j):
+    sid = "e2e00000-0000-4000-8000-00000000000b"
+    _, transcript = j.running_claude(sid)
+    j.post(hook("UserPromptSubmit", sid, transcript, prompt="Install it"))
+    j.wait_for("a prompt makes it think", lambda r: r.get(sid, {}).get("status") == "thinking")
+    task = {"id": "b1", "type": "shell", "status": "running", "description": "Install", "command": "bash install.sh"}
+    j.post(hook("Stop", sid, transcript, background_tasks=[task]))
+    j.post(hook("Notification", sid, transcript, notification_type="idle_prompt"))
+    time.sleep(2)
+    assert j.rows()[sid]["status"] == "thinking", "a turn that left a command running showed as done"
+    j.post(hook("Stop", sid, transcript, background_tasks=[]))
+    j.wait_for("with nothing left running it is done", lambda r: r[sid]["status"] == "done")
+    j.post(hook("UserPromptSubmit", sid, transcript, prompt="Start the server"))
+    j.wait_for("it thinks again", lambda r: r[sid]["status"] == "thinking")
+    j.post(hook("Stop", sid, transcript, background_tasks=[dict(task, command="npm run dev")]))
+    j.wait_for("a server left on is nothing to wait for", lambda r: r[sid]["status"] == "done")
+
+
 def test_cli_session_without_hooks_is_found_on_disk(j):
     sid = "e2e00000-0000-4000-8000-000000000002"
     child, _ = j.running_claude(sid)

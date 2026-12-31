@@ -42,6 +42,31 @@ final class SilentStopTests: XCTestCase {
         XCTAssertFalse(SessionStore.endedSilently(done, idleSince: idle, now: now))
     }
 
+    /// Idle while something it left running goes on: Claude continues by itself, nothing was interrupted.
+    func testWaitingForABackgroundTaskIsNoSilentStop() {
+        var s = working(at: t0)
+        s.backgroundUntil = t0.addingTimeInterval(600)
+        XCTAssertFalse(SessionStore.endedSilently(s, idleSince: t0.addingTimeInterval(1), now: t0.addingTimeInterval(60)))
+    }
+
+    func testWhatRunsInTheBackgroundIsWaitedForUnlessItStaysOn() throws {
+        func until(_ json: String) throws -> TimeInterval? {
+            try JSONDecoder().decode(BackgroundTasks.self, from: Data(json.utf8)).awaited(from: t0)?.timeIntervalSince(t0)
+        }
+        XCTAssertNil(try until("[]"))
+        XCTAssertNil(try until(#"{"not": "a list"}"#))
+        XCTAssertEqual(try until(#"[{"type": "shell", "command": "bash install.sh"}]"#), BackgroundTasks.commandWait)
+        XCTAssertEqual(try until(#"[{"type": "subagent"}]"#), BackgroundTasks.otherWait)
+        XCTAssertNil(try until(#"[{"type": "shell", "command": "npm run dev"}]"#))
+        for stays in ["cd web && pnpm dev", "npm start", "python3 -m http.server 8000", "tail -f app.log", "npx next dev -p 3001",
+                      "yarn dev:web", "jest --watch"] {
+            XCTAssertTrue(BackgroundTasks.staysOn(stays), stays)
+        }
+        for ends in ["npm test", "bash install.sh", "cd dev && make", "swift build", "git push", "python3 start_import.py"] {
+            XCTAssertFalse(BackgroundTasks.staysOn(ends), ends)
+        }
+    }
+
     func testTheRowSaysInterruptedUntilItRunsAgain() {
         var s = working(at: t0)
         s.status = .done

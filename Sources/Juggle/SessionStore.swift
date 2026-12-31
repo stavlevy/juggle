@@ -466,7 +466,7 @@ final class SessionStore: ObservableObject {
     /// stayed idle for `silentStopGrace`: the turn ended and no hook told (an interruption the app made, a
     /// crash, a lost connection).
     static func endedSilently(_ s: Session, idleSince: Date?, now: Date) -> Bool {
-        guard s.hooked, s.status == .thinking, let idle = idleSince else { return false }
+        guard s.hooked, s.status == .thinking, s.backgroundUntil == nil, let idle = idleSince else { return false }
         return idle > s.lastUpdate && now.timeIntervalSince(idle) >= silentStopGrace
     }
 
@@ -888,6 +888,14 @@ final class SessionStore: ObservableObject {
             && now.timeIntervalSince(webCodeHeard[list[i].id] ?? .distantPast) > 150 {
             list[i].status = .done
             list[i].since = list[i].lastUpdate
+        }
+        // What a session left running in the background has run longer than one waits for: done, as far as we can tell.
+        for i in list.indices where list[i].status == .thinking && list[i].backgroundUntil.map({ $0 <= now }) == true {
+            list[i].status = .done
+            list[i].since = now
+            list[i].live = nil
+            list[i].backgroundUntil = nil
+            list[i].unseen = true
         }
         // A Claude Code session reports every step. Hours of silence mean it ended without saying so.
         for i in list.indices where list[i].kind != .web && list[i].status == .thinking
