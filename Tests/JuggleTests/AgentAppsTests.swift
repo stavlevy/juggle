@@ -1,3 +1,4 @@
+import ApplicationServices
 import XCTest
 @testable import Juggle
 
@@ -200,5 +201,21 @@ final class AgentAppsTests: XCTestCase {
         var answered = ["a": now.addingTimeInterval(-60), "b": now.addingTimeInterval(-700), "c": now]
         XCTAssertEqual(DoneWatcher.withAnswers(bees, answered: &answered, now: now).map(\.status), [.thinking, .waiting, .done])
         XCTAssertEqual(Array(answered.keys), ["a"], "what no longer asks, or was left long ago, is forgotten")
+    }
+
+    /// Folded, Done's side list has names only. A click on a bee in Juggle must still find its button.
+    func testAFoldedSideListStillOpensTheRightChat() {
+        let bees = [DoneWatcher.Item(id: "a", title: "Mail", status: .waiting), .init(id: "b", title: "Mail Doctor", status: .done),
+                    .init(id: "c", title: "CRM", status: .done), .init(id: "d", title: "Mail", status: .done)]
+        func buttons(_ labels: [String]) -> [DoneWatcher.Button] {
+            labels.enumerated().map { .init(label: $1, element: AXUIElementCreateApplication(pid_t($0 + 1))) }
+        }
+        let folded = buttons(["Show sidebar", "Done, Unread", "Search", "Mail Doctor, Unread", "Mail", "Mail", "Mail profile"])
+        XCTAssertFalse(DoneWatcher.saysMore(than: bees, in: folded), "names say nothing about who works")
+        let found = DoneWatcher.named(bees, in: folded)
+        XCTAssertEqual(found.map(\.item.id), ["a", "b", "d"])
+        XCTAssertEqual(found.map(\.element), [folded[4].element, folded[3].element, folded[5].element])
+        XCTAssertTrue(DoneWatcher.saysMore(than: bees, in: buttons(["Mail. Working"])))
+        XCTAssertEqual(["Done", "Done, Unread", "Done is working", "Mail"].map(DoneWatcher.opensDone), [true, true, false, false])
     }
 }

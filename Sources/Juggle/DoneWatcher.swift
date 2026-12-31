@@ -94,14 +94,16 @@ final class DoneWatcher {
 
     private func update(_ pages: [Page]) {
         for page in pages {
-            if let list = Self.agents(in: page.buttons) {
+            let list = Self.agents(in: page.buttons)
+            // Folded, the side list has names only: they say nothing about who works, but a click needs them.
+            if let list, listed.isEmpty || Self.saysMore(than: list.map(\.item), in: page.buttons) {
                 listed = list.map(\.item)
                 rows = [:]
                 for row in list { rows[row.item.id] = row.element }
-                if let main = page.buttons.last(where: { DoneLabels.openDone.contains($0.label) || $0.label == "Done" }) {
-                    rows[Self.mainID] = main.element
-                }
+            } else {
+                for row in Self.named(listed, in: page.buttons) { rows[row.item.id] = row.element }
             }
+            if let main = page.buttons.first(where: { Self.opensDone($0.label) }) { rows[Self.mainID] = main.element }
             if page.path == "/bee/done" || page.path.hasPrefix("/bee/done/") {
                 mainWorking = page.openChatWorking ? Date() : nil
             } else if page.path.hasPrefix("/bee/"), let open = Self.openAgent(in: page.buttons, of: listed) {
@@ -138,6 +140,29 @@ final class DoneWatcher {
         return agents.map { answered[$0.id] == nil ? $0 : Item(id: $0.id, title: $0.title, status: .thinking) }
     }
 
+    /// Whether the side list says more about its agents than their names.
+    static func saysMore(than agents: [Item], in buttons: [Button]) -> Bool {
+        agents.contains { agent in buttons.contains { $0.label.hasPrefix(agent.title + ". ") } }
+    }
+
+    /// The agents' buttons in the folded side list: "<name>", or "<name>, Unread". It comes before the open chat, so
+    /// the first button with the name is the one; agents with the same name keep their order.
+    static func named(_ agents: [Item], in buttons: [Button]) -> [(item: Item, element: AXUIElement?)] {
+        var used: Set<Int> = []
+        return agents.compactMap { agent in
+            guard let i = buttons.indices.first(where: { i in
+                !used.contains(i) && (buttons[i].label == agent.title || buttons[i].label.hasPrefix(agent.title + ", "))
+            }) else { return nil }
+            used.insert(i)
+            return (agent, buttons[i].element)
+        }
+    }
+
+    /// The button of Done's own chat, above the agents: "Done", or "Done, Unread".
+    static func opensDone(_ label: String) -> Bool {
+        DoneLabels.openDone.contains(label) || label == "Done" || label.hasPrefix("Done, ")
+    }
+
     /// The agents of the side list: "<name>. <status, or the last message>", each followed by its own two buttons,
     /// "Pin <name>" and "Options for <name>". nil: no list in this window.
     static func agents(in buttons: [Button]) -> [(item: Item, element: AXUIElement?)]? {
@@ -152,7 +177,7 @@ final class DoneWatcher {
     /// Before those buttons: what is between "Open your chat with Done" and "New bee".
     private static func olderAgents(in buttons: [Button]) -> [(item: Item, element: AXUIElement?)]? {
         guard let end = buttons.firstIndex(where: { DoneLabels.newAgent.contains($0.label) }),
-              let start = buttons[..<end].lastIndex(where: { DoneLabels.openDone.contains($0.label) || $0.label == "Done" })
+              let start = buttons[..<end].lastIndex(where: { opensDone($0.label) })
         else { return nil }
         return items(Array(buttons[(start + 1)..<end]))
     }
