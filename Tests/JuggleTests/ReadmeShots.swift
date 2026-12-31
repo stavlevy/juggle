@@ -195,20 +195,20 @@ final class ReadmeShots: XCTestCase {
 
     /// Every status symbol, with what it means.
     @MainActor func testStatuses() throws {
-        struct Item { let name: String, status: SessionStatus, unseen: Bool, failed: Bool, openAI: Bool }
+        struct Item { let name: String, status: SessionStatus, unseen: Bool, failed: Bool, app: AppMark }
         let items = [
-            Item(name: "Needs you", status: .waiting, unseen: false, failed: false, openAI: false),
-            Item(name: "Working", status: .thinking, unseen: false, failed: false, openAI: false),
-            Item(name: "ChatGPT or Codex working", status: .thinking, unseen: false, failed: false, openAI: true),
-            Item(name: "Done, not seen yet", status: .done, unseen: true, failed: false, openAI: false),
-            Item(name: "Done", status: .done, unseen: false, failed: false, openAI: false),
-            Item(name: "Hit an error", status: .done, unseen: false, failed: true, openAI: false),
+            Item(name: "Needs you", status: .waiting, unseen: false, failed: false, app: .claude),
+            Item(name: "Working", status: .thinking, unseen: false, failed: false, app: .claude),
+            Item(name: "ChatGPT or Codex working", status: .thinking, unseen: false, failed: false, app: .openAI),
+            Item(name: "Done, not seen yet", status: .done, unseen: true, failed: false, app: .claude),
+            Item(name: "Done", status: .done, unseen: false, failed: false, app: .claude),
+            Item(name: "Hit an error", status: .done, unseen: false, failed: true, app: .claude),
         ]
         let view = HStack(alignment: .top, spacing: 0) {
             ForEach(items.indices, id: \.self) { i in
                 let item = items[i]
                 VStack(spacing: 10) {
-                    StatusDot(status: item.status, size: 44, unseen: item.unseen, failed: item.failed, openAI: item.openAI)
+                    StatusDot(status: item.status, size: 44, unseen: item.unseen, failed: item.failed, app: item.app)
                         .frame(width: 44, height: 44)
                         .modifier(UnseenMark(shown: item.unseen)) // (as a row puts it on its icon)
                     Text(item.name)
@@ -235,7 +235,7 @@ final class ReadmeShots: XCTestCase {
     }
 
     @MainActor private func image(_ view: some View, scale: CGFloat = 2) throws -> CGImage {
-        let renderer = ImageRenderer(content: view.environment(\.colorScheme, .dark))
+        let renderer = ImageRenderer(content: view.environment(\.colorScheme, .dark).environment(\.rowsFolded, true)) // (still)
         renderer.scale = scale
         return try XCTUnwrap(renderer.cgImage)
     }

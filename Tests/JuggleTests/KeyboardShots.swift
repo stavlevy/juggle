@@ -175,7 +175,7 @@ final class KeyboardShots: XCTestCase {
     // MARK: - Writing
 
     @MainActor private func write(_ view: some View, _ name: String) throws {
-        let renderer = ImageRenderer(content: view.environment(\.colorScheme, .dark))
+        let renderer = ImageRenderer(content: view.environment(\.colorScheme, .dark).environment(\.rowsFolded, true)) // (still)
         renderer.scale = 2
         let image = try XCTUnwrap(renderer.cgImage)
         let data = try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))

@@ -4,21 +4,24 @@ import SwiftUI
 /// The "Claude is working" mark: a burst of rays that ripples and slowly turns, in Claude's orange.
 /// Drawn here (not Anthropic's artwork), after the spinner Claude shows while it thinks.
 struct ClaudeSpark: View {
+    /// Not working: the rays stand, all of one length.
+    var still = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.rowsFolded) private var folded
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion || folded)) { timeline in
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: still || reduceMotion || folded)) { timeline in
             Canvas { context, size in
-                Self.drawRays(in: &context, size: size, time: timeline.date.timeIntervalSinceReferenceDate)
+                Self.drawRays(in: &context, size: size, time: still ? nil : timeline.date.timeIntervalSinceReferenceDate)
             }
         }
     }
 
-    /// The rays at time `t`. A function of its own, with every type spelled out, so the compiler need not
+    /// The rays at time `time` (nil: standing still). A function of its own, with every type spelled out, so the compiler need not
     /// work the whole drawing out inside the view's body (it gave up: "unable to type-check this expression
     /// in reasonable time").
-    private static func drawRays(in context: inout GraphicsContext, size: CGSize, time t: Double) {
+    private static func drawRays(in context: inout GraphicsContext, size: CGSize, time: Double?) {
+        let t: Double = time ?? 0
         let center = CGPoint(x: size.width / 2, y: size.height / 2)
         let radius: Double = Double(min(size.width, size.height)) / 2
         let rays = 10
@@ -26,7 +29,7 @@ struct ClaudeSpark: View {
         for i in 0..<rays {
             let angle: Double = Double(i) / Double(rays) * 2 * .pi + t * 0.6
             // A wave runs around the rays, so they stretch and shrink one after another.
-            let wave: Double = 0.5 + 0.5 * sin(t * 5 - Double(i) * 1.26)
+            let wave: Double = time == nil ? 0.8 : 0.5 + 0.5 * sin(t * 5 - Double(i) * 1.26)
             let length: Double = radius * (0.5 + 0.5 * wave)
             let inner: Double = radius * 0.14
             let dx: Double = cos(angle), dy: Double = sin(angle)
@@ -40,12 +43,13 @@ struct ClaudeSpark: View {
 
 /// The "ChatGPT or Codex is working" mark: OpenAI's knot, white, turning as slowly as Claude's spark does.
 struct OpenAIKnot: View {
+    var still = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.rowsFolded) private var folded
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion || folded)) { timeline in
-            let turn = reduceMotion ? 0 : timeline.date.timeIntervalSinceReferenceDate * 0.6
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: still || reduceMotion || folded)) { timeline in
+            let turn = still || reduceMotion ? 0 : timeline.date.timeIntervalSinceReferenceDate * 0.6
             Image(nsImage: Self.knot)
                 .resizable()
                 .renderingMode(.template)
@@ -63,31 +67,176 @@ struct OpenAIKnot: View {
     private static let outline = "M22.2819 9.8211a5.9847 5.9847 0 0 0-.5157-4.9108 6.0462 6.0462 0 0 0-6.5098-2.9A6.0651 6.0651 0 0 0 4.9807 4.1818a5.9847 5.9847 0 0 0-3.9977 2.9 6.0462 6.0462 0 0 0 .7427 7.0966 5.98 5.98 0 0 0 .511 4.9107 6.051 6.051 0 0 0 6.5146 2.9001A5.9847 5.9847 0 0 0 13.2599 24a6.0557 6.0557 0 0 0 5.7718-4.2058 5.9894 5.9894 0 0 0 3.9977-2.9001 6.0557 6.0557 0 0 0-.7475-7.0729zm-9.022 12.6081a4.4755 4.4755 0 0 1-2.8764-1.0408l.1419-.0804 4.7783-2.7582a.7948.7948 0 0 0 .3927-.6813v-6.7369l2.02 1.1686a.071.071 0 0 1 .038.052v5.5826a4.504 4.504 0 0 1-4.4945 4.4944zm-9.6607-4.1254a4.4708 4.4708 0 0 1-.5346-3.0137l.142.0852 4.783 2.7582a.7712.7712 0 0 0 .7806 0l5.8428-3.3685v2.3324a.0804.0804 0 0 1-.0332.0615L9.74 19.9502a4.4992 4.4992 0 0 1-6.1408-1.6464zM2.3408 7.8956a4.485 4.485 0 0 1 2.3655-1.9728V11.6a.7664.7664 0 0 0 .3879.6765l5.8144 3.3543-2.0201 1.1685a.0757.0757 0 0 1-.071 0l-4.8303-2.7865A4.504 4.504 0 0 1 2.3408 7.872zm16.5963 3.8558L13.1038 8.364 15.1192 7.2a.0757.0757 0 0 1 .071 0l4.8303 2.7913a4.4944 4.4944 0 0 1-.6765 8.1042v-5.6772a.79.79 0 0 0-.407-.667zm2.0107-3.0231l-.142-.0852-4.7735-2.7818a.7759.7759 0 0 0-.7854 0L9.409 9.2297V6.8974a.0662.0662 0 0 1 .0284-.0615l4.8303-2.7866a4.4992 4.4992 0 0 1 6.6802 4.66zM8.3065 12.863l-2.02-1.1638a.0804.0804 0 0 1-.038-.0567V6.0742a4.4992 4.4992 0 0 1 7.3757-3.4537l-.142.0805L8.704 5.459a.7948.7948 0 0 0-.3927.6813zm1.0976-2.3654l2.602-1.4998 2.6069 1.4998v2.9994l-2.5974 1.4997-2.6067-1.4997Z"
 }
 
-/// What a session that is not Claude's shows while it works, in place of Claude's spark.
-/// Done's is its bee, cut out: no disc and no plate behind it (its app icon has a violet plate). Grok Bot and
-/// Cursor show their app's icon, as this Mac has it.
-enum AppIcon {
-    private static var cache: [String: NSImage?] = [:]
+/// Whose session it is. Each app has a figure and a colour of its own, the same in every state, so that a row is
+/// known by them before it is read. (Violet is no app's: it says that something needs you.)
+enum AppMark {
+    case claude, openAI, cursor, grokBot, done
 
-    static func working(for session: Session) -> NSImage? {
-        if session.id.hasPrefix(DoneWatcher.idPrefix) { return doneBee ?? icon(of: DoneWatcher.bundleID) }
-        return session.isAgentApp ? icon(of: session.appBundle) : nil
+    init(_ session: Session) {
+        if session.id.hasPrefix(DoneWatcher.idPrefix) {
+            self = .done
+        } else if session.id.hasPrefix(GrokBotRecords.idPrefix) {
+            self = .grokBot
+        } else if session.id.hasPrefix(CursorIndex.idPrefix) {
+            self = .cursor
+        } else {
+            self = session.isOpenAI ? .openAI : .claude
+        }
+    }
+
+    var colour: Color {
+        switch self {
+        case .claude: return Theme.claude
+        case .openAI: return Color(hex: 0x2CC295)
+        case .cursor: return Color(hex: 0x4DA3FF)
+        case .grokBot: return Color(hex: 0xFF7DB8)
+        case .done: return Color(hex: 0xFFC933)
+        }
+    }
+
+    /// The picture of an app whose figure is not drawn here. Done's is its bee, cut out; Grok Bot and Cursor have
+    /// their app's icon, as this Mac has it.
+    var image: NSImage? {
+        switch self {
+        case .claude, .openAI: return nil
+        case .cursor: return Self.icon(of: CursorIndex.bundleID)
+        case .grokBot: return Self.icon(of: GrokBotRecords.bundleID)
+        case .done: return Self.doneBee ?? Self.icon(of: DoneWatcher.bundleID)
+        }
     }
 
     /// Resources/DoneBee.png, which scripts/bundle.sh puts in the app.
     private static let doneBee = Bundle.main.url(forResource: "DoneBee", withExtension: "png")
         .flatMap { NSImage(contentsOf: $0) }
 
+    private static var icons: [String: NSImage?] = [:]
+
     private static func icon(of bundleID: String) -> NSImage? {
-        if let known = cache[bundleID] { return known }
+        if let known = icons[bundleID] { return known }
         let image = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
             .map { NSWorkspace.shared.icon(forFile: $0.path) }
-        cache[bundleID] = image
+        icons[bundleID] = image
         return image
     }
 }
 
-/// One symbol per status: Claude's spinner (OpenAI's knot, or the app's own figure: see `AppIcon`) = thinking, "?" = needs you, check = done.
+/// An app's figure. Claude's and OpenAI's move while they work.
+struct AppFigure: View {
+    let app: AppMark
+    let scale: CGFloat
+    var still = false
+
+    var body: some View {
+        switch app {
+        case .claude: ClaudeSpark(still: still).frame(width: 16 * scale, height: 16 * scale)
+        case .openAI: OpenAIKnot(still: still).frame(width: 17 * scale, height: 17 * scale)
+        case .cursor, .grokBot, .done:
+            Image(nsImage: app.image ?? NSImage())
+                .resizable()
+                .interpolation(.high)
+                .scaledToFit()
+                .frame(width: 21 * scale, height: 21 * scale)
+        }
+    }
+}
+
+/// The arc that runs round an icon while its session works. Core Animation turns it, outside Juggle's own process:
+/// drawn anew for every frame here, a few of them at once would keep the processor busy all day.
+struct WorkingRing: View {
+    let colour: Color
+    let scale: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.rowsFolded) private var folded
+
+    var body: some View {
+        Group {
+            if reduceMotion || folded {
+                Circle().trim(from: 0, to: 0.3)
+                    .stroke(colour, style: StrokeStyle(lineWidth: 2.2 * scale, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+            } else {
+                TurningArc(colour: NSColor(colour), lineWidth: 2.2 * scale)
+            }
+        }
+        .frame(width: 30 * scale, height: 30 * scale)
+    }
+}
+
+private struct TurningArc: NSViewRepresentable {
+    let colour: NSColor
+    let lineWidth: CGFloat
+
+    func makeNSView(context: Context) -> ArcView { ArcView() }
+
+    func updateNSView(_ view: ArcView, context: Context) {
+        view.arc.strokeColor = colour.cgColor
+        view.arc.lineWidth = lineWidth
+    }
+
+    final class ArcView: NSView {
+        let arc = CAShapeLayer()
+
+        init() {
+            super.init(frame: .zero)
+            wantsLayer = true
+            layer?.masksToBounds = false // (half the stroke lies outside)
+            arc.fillColor = nil
+            arc.lineCap = .round
+            arc.strokeEnd = 0.3
+            layer?.addSublayer(arc)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { nil }
+
+        /// The mouse is the row's.
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func layout() {
+            super.layout()
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            arc.bounds = CGRect(origin: .zero, size: bounds.size)
+            arc.position = CGPoint(x: bounds.midX, y: bounds.midY)
+            arc.path = CGPath(ellipseIn: arc.bounds, transform: nil)
+            CATransaction.commit()
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            arc.removeAllAnimations()
+            guard window != nil else { return }
+            let turn = CABasicAnimation(keyPath: "transform.rotation.z")
+            turn.fromValue = 0
+            turn.toValue = -2 * Double.pi
+            turn.duration = 1.6
+            turn.repeatCount = .infinity
+            turn.isRemovedOnCompletion = false
+            arc.add(turn, forKey: "turn")
+        }
+    }
+}
+
+/// The small sign on an icon's lower right: "?" needs you, a check for done, "!" for an error.
+struct StateBadge: View {
+    let symbol: String
+    let fill: Color
+    let ink: Color
+    let scale: CGFloat
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 8 * scale, weight: .heavy))
+            .foregroundColor(ink)
+            .frame(width: 14 * scale, height: 14 * scale)
+            .background(Circle().fill(fill))
+            .overlay(Circle().strokeBorder(.black.opacity(0.35), lineWidth: 1))
+            .offset(x: 10.5 * scale, y: 10.5 * scale)
+    }
+}
+
+/// A session's icon: its app's figure on a disc of the app's colour, and round it the state. Working: an arc runs
+/// round it. Needs you: the disc is violet, with a "?". Done: it steps back, with a check.
 struct StatusDot: View {
     let status: SessionStatus
     var size: CGFloat = Metrics.symbol
@@ -97,10 +246,8 @@ struct StatusDot: View {
     var failed = false
     /// The mouse is on its row: the icon comes up a little, so it does not sink into the row's plate.
     var lifted = false
-    /// A ChatGPT or Codex session: while it works it shows OpenAI's knot, not Claude's spark.
-    var openAI = false
-    /// Shown while it works instead of Claude's spark (see `AppIcon`).
-    var workingIcon: NSImage?
+    /// Whose session it is.
+    var app = AppMark.claude
     @State private var animate = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.rowsFolded) private var folded
@@ -109,22 +256,11 @@ struct StatusDot: View {
         let scale = size / 32
         ZStack {
             switch status {
-            case .thinking where openAI:
-                Bead(top: .white.opacity(0.20 + lift), bottom: .white.opacity(0.08 + lift),
-                     rimTop: .white.opacity(0.40), rimBottom: .white.opacity(0.03))
-                OpenAIKnot().frame(width: 18 * scale, height: 18 * scale)
-            case .thinking where workingIcon != nil:
-                // Another app's own figure stands free, as large as the discs of the others.
-                Image(nsImage: workingIcon ?? NSImage())
-                    .resizable()
-                    .interpolation(.high)
-                    .scaledToFit()
-                    .frame(width: 30 * scale, height: 30 * scale)
             case .thinking:
-                // Orange is Claude's: a warm disc, and Claude's spark turning in it.
-                Bead(top: Theme.claude.opacity(0.17 + lift), bottom: Theme.claude.opacity(0.07 + lift),
-                     rimTop: Theme.claude.opacity(0.7), rimBottom: Theme.claude.opacity(0.10))
-                ClaudeSpark().frame(width: 16 * scale, height: 16 * scale)
+                Bead(top: app.colour.opacity(0.24 + lift), bottom: app.colour.opacity(0.10 + lift),
+                     rimTop: app.colour.opacity(0.35), rimBottom: app.colour.opacity(0.20))
+                AppFigure(app: app, scale: scale)
+                WorkingRing(colour: app.colour, scale: scale)
             case .waiting:
                 // Violet is yours: the one solid icon in the column, and the only one that moves you. (It pulses
                 // from when it shows, and not while its group is folded.)
@@ -140,19 +276,18 @@ struct StatusDot: View {
                 Bead(top: Color(hex: 0x9580FF), bottom: Color(hex: 0x6040E8),
                      rimTop: .white.opacity(0.4), rimBottom: .white.opacity(0.02))
                     .shadow(color: Theme.violet.opacity(0.35), radius: 3, x: 0, y: 1)
-                Image(systemName: "questionmark")
-                    .font(.system(size: 15 * scale, weight: .bold))
-                    .foregroundColor(.white)
-                    .shadow(color: .black.opacity(0.2), radius: 0, x: 0, y: 1)
-                    .offset(y: -0.5)
+                AppFigure(app: app, scale: scale, still: true)
+                StateBadge(symbol: "questionmark", fill: .white, ink: Color(hex: 0x6040E8), scale: scale)
             case .done:
                 // Quiet on purpose: most of a 24-hour list is finished sessions. One you have not seen
                 // yet is lit; one you have is dimmed.
-                Bead(top: .white.opacity((unseen ? 0.20 : 0.09) + lift), bottom: .white.opacity((unseen ? 0.08 : 0.035) + lift),
-                     rimTop: .white.opacity(unseen ? 0.40 : 0.20), rimBottom: .white.opacity(0.03))
-                Image(systemName: failed ? "exclamationmark" : "checkmark")
-                    .font(.system(size: (failed ? 13 : 11.5) * scale, weight: .bold))
-                    .foregroundColor(.white.opacity(unseen ? 0.96 : 0.6))
+                Bead(top: app.colour.opacity((unseen ? 0.26 : 0.10) + lift), bottom: app.colour.opacity((unseen ? 0.12 : 0.04) + lift),
+                     rimTop: app.colour.opacity(unseen ? 0.55 : 0.28), rimBottom: app.colour.opacity(0.06))
+                AppFigure(app: app, scale: scale, still: true)
+                    .saturation(unseen ? 1 : 0.75)
+                    .opacity(unseen ? 1 : 0.5)
+                StateBadge(symbol: failed ? "exclamationmark" : "checkmark",
+                           fill: failed ? Color(hex: 0xD9434E) : Color(hex: 0x5B5668), ink: .white.opacity(unseen || failed ? 1 : 0.75), scale: scale)
             }
         }
         .frame(width: size, height: size)

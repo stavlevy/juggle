@@ -157,7 +157,7 @@ final class LiveShots: XCTestCase {
                     // `ToastCard`'s content, on the glass the renderer can't draw.
                     let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
                     HStack(spacing: Metrics.symbolGap) {
-                        StatusDot(status: s.status, size: Metrics.symbol, unseen: true, failed: s.failed, openAI: s.isOpenAI)
+                        StatusDot(status: s.status, size: Metrics.symbol, unseen: true, failed: s.failed, app: AppMark(s))
                         SessionText(session: s, extra: s.statusLabel, origin: s.originLabel, width: Metrics.toastText)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
@@ -176,7 +176,7 @@ final class LiveShots: XCTestCase {
     // MARK: - Drawing
 
     @MainActor private func write(_ view: some View, _ name: String) throws {
-        let renderer = ImageRenderer(content: view.environment(\.colorScheme, .dark))
+        let renderer = ImageRenderer(content: view.environment(\.colorScheme, .dark).environment(\.rowsFolded, true)) // (still)
         renderer.scale = 2
         let image = try XCTUnwrap(renderer.cgImage)
         let data = try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
