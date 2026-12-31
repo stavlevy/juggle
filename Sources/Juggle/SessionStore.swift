@@ -14,9 +14,9 @@ final class SessionStore: ObservableObject {
     /// can no longer be private to this file.
     @Published var sessions: [Session] = [] {
         didSet {
-            // The list as "In Use" admits it, assigned below: this didSet runs again for it, and has nothing to do.
+            // The list as admitted, assigned below: this didSet runs again for it, and has nothing to do.
             if admitting { return }
-            if onlyWorking, let admitted = Self.admitted(sessions, before: oldValue, restorable: restorable) {
+            if let admitted = Self.admitted(sessions, before: oldValue, restorable: restorable, worked: hasWorked) {
                 admitting = true
                 sessions = admitted
                 admitting = false
@@ -44,20 +44,32 @@ final class SessionStore: ObservableObject {
     }
     /// "In Use": a session joins the list only once it works or needs you, not when a chat or tab is merely opened.
     var onlyWorking: Bool { reach == .inUse }
-    /// `sessions` is being set to the list "In Use" admits (see its didSet).
+    /// Done's agents that were seen at work, as last listed: before Juggle was last quit, or Done was.
+    var doneBefore: [String: Session] = [:]
+    /// Sessions whose own records say that they worked within the reach (see `merge`), and chats that were listed
+    /// before their tab closed.
+    var workedLately = Set<String>()
+    /// A finished session joins the list only if it is known to have worked: opening one adds nothing. (With "In
+    /// Use", having worked earlier is not enough. What the other apps' watchers list is theirs to choose.)
+    private func hasWorked(_ s: Session) -> Bool {
+        let ownList = s.isAgentApp || s.id.hasPrefix(ChatGPTWatcher.idPrefix) || s.id.hasPrefix(DoneWatcher.idPrefix)
+        return !onlyWorking && (ownList || workedLately.contains(s.id))
+    }
+    /// `sessions` is being set to the list as admitted (see its didSet).
     private var admitting = false
     /// Rows that were listed when Juggle last quit: they come back as they were when their tab or window
     /// says so again, working or not, for a short while after launch (see `load`).
     var restorable = Set<String>()
 
-    /// With `onlyWorking`, the list with the rows taken out that are new and quiet: a session that was only
+    /// The list with the rows taken out that are new, quiet and not known to have `worked`: a session that was only
     /// opened. A row already listed stays as it is (finished, it stays until it is removed or closed), and
     /// so do pinned rows, rows kept from the last launch, and a desktop window's row taking its session's
     /// id. Nil when nothing is taken out.
-    static func admitted(_ list: [Session], before: [Session], restorable: Set<String>) -> [Session]? {
+    static func admitted(_ list: [Session], before: [Session], restorable: Set<String>,
+                         worked: (Session) -> Bool = { _ in false }) -> [Session]? {
         let listed = Set(before.map(\.id))
         func keeps(_ s: Session) -> Bool {
-            listed.contains(s.id) || s.status != .done || s.pinned || restorable.contains(s.id)
+            listed.contains(s.id) || s.status != .done || s.pinned || restorable.contains(s.id) || worked(s)
                 || (!s.desktopKey.isEmpty && (listed.contains(s.desktopKey) || restorable.contains(s.desktopKey)))
         }
         guard !list.allSatisfy(keeps) else { return nil }
@@ -335,7 +347,7 @@ final class SessionStore: ObservableObject {
     /// Inside a group, or in the one list: needs you, running, then newest first.
     func sorted(_ list: [Session]) -> [Session] {
         let grouped = grouped
-        return list.sorted { a, b in
+        return SessionLook.give(to: list).sorted { a, b in
             if a.pinned != b.pinned { return a.pinned }
             if grouped {
                 if a.kind != b.kind { return a.kind.rawValue < b.kind.rawValue }
@@ -375,8 +387,16 @@ final class SessionStore: ObservableObject {
                 if f.lastActivity <= at { continue }
                 dismissed[f.id] = nil // active again since it was removed
             }
+            let worked = now.timeIntervalSince(f.lastActivity) < reach.age
+            if worked { workedLately.insert(f.id) }
             if let i = list.firstIndex(where: { $0.id == f.id }) {
                 var s = list[i]
+                // (Kept from the last launch, though it was only opened: an earlier Juggle listed those.)
+                if atLaunch, !worked, !f.busy, s.status == .done, !s.pinned {
+                    list.remove(at: i)
+                    restorable.remove(f.id)
+                    continue
+                }
                 if !f.title.isEmpty, f.titleSource.rawValue >= s.titleSource.rawValue {
                     s.title = f.title
                     s.titleSource = f.titleSource
@@ -655,6 +675,7 @@ final class SessionStore: ObservableObject {
         for chat in chats where open.contains("web-\(chat)")
             && !list.contains(where: { $0.id == "web-\(chat)" || $0.id == "desktop-\(chat)" })
             && dismissed["web-\(chat)"] == nil {
+            if closedChats["web-\(chat)"] != nil { workedLately.insert("web-\(chat)") } // (it was listed, so it had)
             var s = closedChats.removeValue(forKey: "web-\(chat)")
                 ?? Session(id: "web-\(chat)", title: "New chat", cwd: "", appBundle: "", termProgram: "",
                            status: .done, since: now, lastUpdate: now)
@@ -839,7 +860,7 @@ final class SessionStore: ObservableObject {
     /// longer ago than the list reaches (`reach.age`): it leaves the list.
     static func pastReach(_ s: Session, age: TimeInterval, now: Date, live: Set<String>, shown: Set<String>) -> Bool {
         s.kind == .desktop && !s.dataDir.isEmpty && s.status == .done && !live.contains(s.id)
-            && now.timeIntervalSince(s.lastUpdate) > age
+            && now.timeIntervalSince(s.since) > age // (not `lastUpdate`: a window showing it renews that)
             && !shown.contains(s.id) && (s.desktopKey.isEmpty || !shown.contains(s.desktopKey))
     }
 

@@ -25,6 +25,8 @@ types() {
   "$tools/node_modules/.bin/tsc" --noEmit --allowJs --checkJs --strict false --noImplicitAny false \
     --target es2022 --lib es2022,dom,dom.iterable --types chrome --typeRoots "$tools/node_modules/@types" \
     chrome-extension/*.js
+  # The check against the apps on this Mac (run by hand): that it still compiles.
+  bash scripts/live-check.sh --compile
   # The Python scripts.
   python3 -m py_compile scripts/*.py
 }

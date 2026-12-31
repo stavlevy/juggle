@@ -78,6 +78,8 @@ struct Session: Identifiable, Equatable, Codable {
     var failNote: String?
     /// Shown instead of the time ("Idle" for a Done agent not seen working).
     var note: String?
+    /// Its colour, and a bot's shape: see `SessionLook`. (Optional, for lists saved before this existed.)
+    var look: String?
     /// What it asks you or is doing right now ("Allow Bash: npm test?", "Editing RateLimiter.swift"), when
     /// its hooks said so. In memory only: never saved, searched or logged (see `LiveText`).
     @MemoryOnly var live: LiveText?

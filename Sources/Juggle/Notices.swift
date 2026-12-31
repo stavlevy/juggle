@@ -184,7 +184,7 @@ struct ToastCard: View {
         let session = item.session
         HStack(spacing: Metrics.symbolGap) {
             StatusDot(status: session.status, size: Metrics.symbol, unseen: true, failed: session.failed,
-                      app: AppMark(session))
+                      app: AppMark(session), look: SessionLook(session.look))
                 .id(session.status)
             SessionText(session: session, extra: item.text, origin: session.originLabel, width: Metrics.toastText)
                 .frame(maxWidth: .infinity, alignment: .leading)

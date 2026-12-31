@@ -111,7 +111,7 @@ class Juggle:
             time.sleep(0.2)
         raise AssertionError(f"{what} (rows: {sorted(self.rows())})")
 
-    def running_claude(self, session_id, first_message="e2e", cwd="/tmp/juggle-e2e"):
+    def running_claude(self, session_id, first_message="e2e", cwd="/tmp/juggle-e2e", days_ago=0):
         """A process standing in for a running `claude`, with the files Claude Code keeps for it."""
         # (A link named `claude`: Juggle checks that a session's process is Claude Code, by its name.)
         link = os.path.join(self.home, "bin", "claude")
@@ -123,9 +123,11 @@ class Juggle:
         project = os.path.join(self.claude, "projects", cwd.replace("/", "-"))
         os.makedirs(project, exist_ok=True)
         transcript = os.path.join(project, session_id + ".jsonl")
+        stamp = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(time.time() - days_ago * 86400))
         with open(transcript, "w") as f:
             f.write(json.dumps({"type": "user", "message": {"role": "user", "content": first_message}, "cwd": cwd,
-                                "sessionId": session_id, "entrypoint": "cli"}) + "\n")
+                                "sessionId": session_id, "entrypoint": "cli", "timestamp": stamp},
+                               separators=(",", ":")) + "\n")  # (without spaces, as Claude Code writes them)
         with open(os.path.join(self.claude, "sessions", f"{child.pid}.json"), "w") as f:
             json.dump({"pid": child.pid, "sessionId": session_id, "cwd": cwd, "startedAt": int(time.time() * 1000)}, f)
         return child, transcript
@@ -135,6 +137,12 @@ def only_working(test):
     """A test with "In Use" chosen under "Show Sessions": a session is listed only once it works."""
     test.only_working = True
     return test
+
+
+def chat_status(chat, state):
+    """What the extension says of a claude.ai chat a tab shows."""
+    return {"hook_event_name": "ExternalStatus", "session_id": f"web-{chat}", "status": state,
+            "title": "E2E chat", "url": f"https://claude.ai/chat/{chat}", "source": "Chrome"}
 
 
 def hook(event, session_id, transcript, **extra):
@@ -183,6 +191,17 @@ def test_cli_session_without_hooks_is_found_on_disk(j):
     j.wait_for("and leaves when its process ends", lambda r: sid not in r)
 
 
+def test_an_old_session_only_opened_again_is_not_listed_until_it_works(j):
+    """Opening it starts its process and writes to its file, but its last message is days old."""
+    sid = "e2e00000-0000-4000-8000-000000000008"
+    _, transcript = j.running_claude(sid, days_ago=5)
+    j.post(hook("SessionStart", sid, transcript))
+    time.sleep(2.5)
+    assert sid not in j.rows(), "an old session that was only opened is listed"
+    j.post(hook("UserPromptSubmit", sid, transcript, prompt="Go on"))
+    j.wait_for("a prompt lists it, working", lambda r: r.get(sid, {}).get("status") == "thinking")
+
+
 def test_session_end_closes_it(j):
     sid = "e2e00000-0000-4000-8000-000000000003"
     _, transcript = j.running_claude(sid)
@@ -195,7 +214,11 @@ def test_session_end_closes_it(j):
 def test_chat_tabs_follow_the_extension(j):
     open_chat = {"hook_event_name": "ExternalOpen", "chats": ["e2e-chat-1"], "code": [], "extension_version": "e2e"}
     assert j.post(open_chat) == 200
-    j.wait_for("a chat open in a tab is listed", lambda r: any("e2e-chat-1" in k for k in r))
+    j.post(chat_status("e2e-chat-1", "done"))
+    time.sleep(1.5)
+    assert "web-e2e-chat-1" not in j.rows(), "a chat only opened in a tab is listed"
+    j.post(chat_status("e2e-chat-1", "thinking"))
+    j.wait_for("a chat that works is listed", lambda r: r.get("web-e2e-chat-1", {}).get("status") == "thinking")
     j.post({"hook_event_name": "ExternalOpen", "chats": [], "code": [], "extension_version": "e2e"})
     j.wait_for("it leaves when its tab closes", lambda r: not any("e2e-chat-1" in k for k in r))
 
@@ -204,6 +227,7 @@ def test_a_chat_closed_and_opened_again_is_listed_again(j):
     def tabs(*chats):
         return {"hook_event_name": "ExternalOpen", "chats": list(chats), "code": [], "extension_version": "e2e"}
     j.post(tabs("e2e-chat-2"))
+    j.post(chat_status("e2e-chat-2", "thinking"))
     j.wait_for("listed", lambda r: "web-e2e-chat-2" in r)
     j.post(tabs())
     j.wait_for("gone with its tab", lambda r: "web-e2e-chat-2" not in r)
@@ -217,6 +241,8 @@ def test_two_chrome_profiles_keep_their_own_tabs(j):
                 "instance": instance, "taken_at": at}
     j.post(tabs("profile-a", 1000, "e2e-chat-a"))
     j.post(tabs("profile-b", 1000, "e2e-chat-b"))
+    for chat in ("e2e-chat-a", "e2e-chat-b"):
+        j.post(chat_status(chat, "thinking"))
     j.wait_for("both profiles' chats are listed", lambda r: {"web-e2e-chat-a", "web-e2e-chat-b"} <= set(r))
     j.post(tabs("profile-a", 900))  # an older report from profile A, arriving late
     time.sleep(1.5)
@@ -305,8 +331,7 @@ def test_a_chat_tab_is_listed_only_once_it_works_and_not_again_when_reopened(j):
         return {"hook_event_name": "ExternalOpen", "chats": list(chats), "code": [], "extension_version": "e2e"}
 
     def status(state):
-        return {"hook_event_name": "ExternalStatus", "session_id": "web-e2e-chat-3", "status": state,
-                "title": "E2E chat", "url": "https://claude.ai/chat/e2e-chat-3", "source": "Chrome"}
+        return chat_status("e2e-chat-3", state)
     j.post(tabs("e2e-chat-3"))
     j.post(status("done"))
     time.sleep(1.5)

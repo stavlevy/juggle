@@ -168,10 +168,11 @@ final class HistoryScanner {
                     }
                     // Not sessions someone sat in: scripted runs (claude -p, the SDKs) and empty files.
                     if info.entrypoint.lowercased().hasPrefix("sdk") || (info.title.isEmpty && !info.hasPrompt) { continue }
-                    if let other = raws[id], other.session.lastActivity >= modified { continue }
+                    let worked = min(modified, info.lastMessage ?? modified)
+                    if let other = raws[id], other.session.lastActivity >= worked { continue }
                     var raw = Raw(session: ScannedSession(
                         id: id, title: info.title, titleSource: info.titleSource, cwd: info.cwd,
-                        entrypoint: info.entrypoint, lastActivity: modified, configDir: dir
+                        entrypoint: info.entrypoint, lastActivity: worked, configDir: dir
                     ))
                     raw.accountID = info.accountID
                     raw.orgID = info.orgID
@@ -353,6 +354,9 @@ struct TranscriptInfo {
     var orgID = ""
     /// The user wrote at least one message.
     var hasPrompt = false
+    /// When the last message was written, yours or Claude's. Opening a session writes to its file too, so the file's
+    /// own date does not say when it last worked.
+    var lastMessage: Date?
 
     /// Reads the first 128 KB and the last 512 KB of the transcript: enough for the session's folder and
     /// account (written at the start) and for its title (Claude rewrites it as the session goes on).
@@ -364,11 +368,14 @@ struct TranscriptInfo {
         let headSize: UInt64 = 128 << 10, tailSize: UInt64 = 512 << 10
 
         var customTitle = "", aiTitle = "", firstPrompt = "", lastPrompt = ""
+        var lastMessageLine: Substring?
         func take(from offset: UInt64, count: UInt64) {
             guard count > 0, (try? handle.seek(toOffset: offset)) != nil,
                   let data = try? handle.read(upToCount: Int(count)) else { return }
             // A cut-off first or last line simply fails to parse and is skipped.
             for line in String(decoding: data, as: UTF8.self).split(separator: "\n") {
+                if line.contains("\"timestamp\""), !line.contains("\"isMeta\":true"),
+                   line.contains("\"type\":\"assistant\"") || line.contains("\"type\":\"user\"") { lastMessageLine = line }
                 let wanted = line.contains("-title\"") || line.contains("\"session-owner\"")
                     || line.contains("\"last-prompt\"")
                     || (info.cwd.isEmpty && line.contains("\"cwd\""))
@@ -399,6 +406,12 @@ struct TranscriptInfo {
             take(from: size - count, count: count)
         }
 
+        if let line = lastMessageLine, let object = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+           let stamp = object["timestamp"] as? String {
+            let format = ISO8601DateFormatter()
+            format.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            info.lastMessage = format.date(from: stamp)
+        }
         info.hasPrompt = !firstPrompt.isEmpty || !lastPrompt.isEmpty
         // The name the user gave it (/rename), else Claude's, else the first message until there is a name.
         if !customTitle.isEmpty {

@@ -41,11 +41,11 @@ extension SessionStore {
 
         switch event {
         case "SessionStart":
-            // A session that was just opened: list it before its first message.
+            // A session that was just opened, which alone does not list it (see `admitted`).
             let known = sessions.contains { $0.id == id }
-            upsert(id, payload: p, headers: headers, now: now) { s in
+            if known || dismissed[id] == nil { upsert(id, payload: p, headers: headers, now: now) { s in
                 if !known { s.status = .done }
-            }
+            } }
             history.rescanSoon()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.watchExits() }
         case "UserPromptSubmit":

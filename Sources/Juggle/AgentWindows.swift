@@ -107,6 +107,13 @@ final class AgentWindows {
     static let tabPanel = "AXTabPanel"
     static let secretField = kAXSecureTextFieldSubrole as String
 
+    /// What several windows say, the front one first: each title as the first window that has it shows it. (The same
+    /// window can be met twice, as macOS now names it and as it did before. Counted as one list, every row would have
+    /// a twin, and no bot's work would show any more.)
+    static func byTitle(windows: [[Row]]) -> [String: Row] {
+        windows.reduce(into: [:]) { seen, rows in seen.merge(byTitle(rows)) { front, _ in front } }
+    }
+
     /// Two rows with one title can not be told apart: nothing is said about either.
     static func byTitle(_ rows: [Row]) -> [String: Row] {
         Dictionary(grouping: rows, by: \.title).compactMapValues { $0.count == 1 ? $0[0] : nil }
@@ -156,15 +163,28 @@ final class AgentWindows {
             AXUIElementSetMessagingTimeout(root, 1)
         }
         let listed = Self.values(root, [kAXWindowsAttribute])[0] as? [AXUIElement] ?? []
-        app.windows = listed + app.windows.filter { old in
-            !listed.contains { CFEqual($0, old) } && Self.values(old, [kAXRoleAttribute])[0] is String
-        }
         var chat: [Node] = []
-        let nodes = app.windows.flatMap { Self.nodes(of: $0, readsChat: app.bundleID == CursorIndex.bundleID, chat: &chat) }
+        var count = 0
+        func read(_ window: AXUIElement) -> [Row] {
+            let nodes = Self.nodes(of: window, readsChat: app.bundleID == CursorIndex.bundleID, chat: &chat)
+            count += nodes.count
+            return rows(nodes)
+        }
+        var lists = listed.map(read)
+        // Only when none of this Space's windows has the list: the ones seen before, which may be on another.
+        if lists.allSatisfy(\.isEmpty) {
+            let others = app.windows.filter { old in
+                !listed.contains { CFEqual($0, old) } && Self.values(old, [kAXRoleAttribute])[0] is String
+            }
+            lists += others.map(read)
+            app.windows = listed + others
+        } else {
+            app.windows = listed
+        }
         // An app of this kind builds the tree only once asked to; asking again does no harm.
-        if nodes.count < 5 { AXUIElementSetAttributeValue(root, "AXManualAccessibility" as CFString, kCFBooleanTrue) }
+        if count < 5 { AXUIElementSetAttributeValue(root, "AXManualAccessibility" as CFString, kCFBooleanTrue) }
 
-        let seen = Self.byTitle(rows(nodes))
+        let seen = Self.byTitle(windows: lists)
         app.elements = seen.compactMapValues(\.element)
         app.last = app.last.filter { title, old in
             seen[title] == nil && [.working, .waiting].contains(old.state) && now.timeIntervalSince(old.at) < Self.holds

@@ -24,6 +24,8 @@ final class AgentAppsWatcher {
         let bundleID: String
         /// You have read it in its own app.
         var read = false
+        /// The colour and shape it has in its own app: "blue wedge".
+        var look: String?
         var working: Bool { state == .working }
         var failed: Bool { state == .failed }
     }
@@ -177,7 +179,7 @@ final class AgentAppsWatcher {
             guard state != .done || bot.lastActivity > cutoff else { continue }
             items.append(Item(id: GrokBotRecords.idPrefix + bot.id, title: bot.name, state: state,
                               lastActivity: bot.lastActivity, url: "grokbot://app/v1/agent?id=\(bot.id)",
-                              source: "Grok Bot", bundleID: GrokBotRecords.bundleID, read: !bot.unread))
+                              source: "Grok Bot", bundleID: GrokBotRecords.bundleID, read: !bot.unread, look: bot.look))
         }
         // New ones that are not in the index yet: from when they are first seen at work.
         for (title, state) in rows {
@@ -196,7 +198,7 @@ final class GrokBotRecords {
     static let folder = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Application Support/Grok Bot/sand-client-persistence")
 
-    struct Bot: Equatable { let id: String, name: String, lastActivity: Date, hidden: Bool, unread: Bool }
+    struct Bot: Equatable { let id: String, name: String, lastActivity: Date, hidden: Bool, unread: Bool, look: String? }
     struct CloudAgent: Equatable { let id: String, name: String, status: String, lastActivity: Date, heard: Date }
     struct Found {
         var bots: [Bot] = []
@@ -268,7 +270,8 @@ final class GrokBotRecords {
                 guard let id = row["id"] as? String, let name = row["name"] as? String else { return nil }
                 return Bot(id: id, name: name, lastActivity: date(row["lastActivityAt"]) ?? .distantPast,
                            hidden: row["isHiddenFromSidebar"] as? Bool ?? false || row["isRemovedFromSidebar"] as? Bool ?? false,
-                           unread: row["hasUnread"] as? Bool ?? false)
+                           unread: row["hasUnread"] as? Bool ?? false,
+                           look: look(colour: row["avatarColor"] as? String, shape: row["avatarShape"] as? String))
             })
         }
         return .cloudAgents((value["entries"] as? [[String: Any]] ?? []).compactMap { entry in
@@ -276,6 +279,12 @@ final class GrokBotRecords {
             return CloudAgent(id: id, name: info["name"] as? String ?? "", status: info["status"] as? String ?? "",
                               lastActivity: date(info["lastActivityAtMs"]) ?? .distantPast, heard: date(entry["persistedAt"]) ?? .distantPast)
         })
+    }
+
+    /// nil: it has none (a new bot).
+    static func look(colour: String?, shape: String?) -> String? {
+        guard let colour, !colour.isEmpty else { return nil }
+        return colour + " " + (shape.flatMap { $0.isEmpty ? nil : $0 } ?? "blob")
     }
 
     /// When the chat ends with a message to the bot (yours, or another bot's), the time it was sent.
