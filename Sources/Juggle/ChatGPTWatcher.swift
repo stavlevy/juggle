@@ -8,7 +8,10 @@ import SQLite3
 /// - ~/.codex/sessions: one file per local Codex session, with "task started" / "task complete" lines
 /// Strictly read-only, and it needs no permission. These are internal files of the app, so an update to
 /// ChatGPT can change them; then ChatGPT rows just stop appearing.
-/// It can tell "thinking" from "done", but not when ChatGPT is waiting for an approval.
+/// It can tell "thinking" from "done", and what a Codex session's newest tool call is doing; not when Codex
+/// waits for an approval (that comes from Codex's PermissionRequest hook, see `CodexApproval`).
+/// Like a copy of the Claude app, the ChatGPT app counts as open on everything of the last 24 hours while it
+/// runs (see `isListed`). They are read again the moment one of those files changes or the app starts or quits.
 final class ChatGPTWatcher {
     static let bundleID = "com.openai.codex"
     static let idPrefix = "chatgpt-"
@@ -20,14 +23,22 @@ final class ChatGPTWatcher {
         let lastActivity: Date
         let url: String
         let source: String
+        /// A Codex session on this Mac: where its turn stands, from its session file.
+        var turn: CodexTurn?
     }
 
     private let queue = DispatchQueue(label: "Juggle.ChatGPTWatcher", qos: .utility)
     private let codexHome = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex")
-    private let maxAge: TimeInterval
+    /// How far back the app's chats are listed (`SessionStore.reach`). Main thread; read at each look.
+    var maxAge: TimeInterval
+    /// The last turn of each Codex session file, by path, as read at the file's modification date. Only on
+    /// `queue`. (Reaching back days, a look would otherwise read the end of every file again.)
+    private var turns: [String: (modified: Date, turn: CodexTurn)] = [:]
     private let onUpdate: ([Item]) -> Void
-    private var timer: Timer?
+    private let folders = FolderWatch()
+    private var backstop: Timer?
     private var busy = false
+    private var again = false
     private let log = ChatGPTLog()
 
     init(maxAge: TimeInterval, onUpdate: @escaping ([Item]) -> Void) {
@@ -36,29 +47,62 @@ final class ChatGPTWatcher {
     }
 
     func start() {
-        poll()
-        timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in self?.poll() }
-    }
-
-    private func poll() {
-        guard !busy else { return }
-        busy = true
-        let pid = NSRunningApplication.runningApplications(withBundleIdentifier: Self.bundleID).first?.processIdentifier
-        queue.async { [weak self] in
-            let items = self?.read(pid: pid)
-            DispatchQueue.main.async {
-                self?.busy = false
-                // nil = the database was busy or unreadable this time: keep what is shown.
-                if let items { self?.onUpdate(items) }
+        folders.onChange = { [weak self] _ in self?.poll() }
+        folders.watch(watched)
+        for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
+            NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] n in
+                let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                guard app?.bundleIdentifier == Self.bundleID else { return }
+                // (An app that quits is still listed as running for a moment.)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self?.poll() }
             }
         }
+        // For what no file says: a turn that went quiet ended, and a chat ages past 24 hours.
+        backstop = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in self?.poll() }
+        poll()
+    }
+
+    /// The chat list, the Codex session files and the app's log (each of those folders may not exist yet).
+    private var watched: [String] {
+        [codexHome.appendingPathComponent("sqlite").path, codexHome.appendingPathComponent("sessions").path,
+         ChatGPTLog.root.path]
+    }
+
+    /// Reads again now (the reach changed).
+    func lookAgain() { poll() }
+
+    /// Reads now, or once the read under way is over; at most once a second, as the app's log changes often.
+    private func poll() {
+        folders.watch(watched) // (a folder made since the last look)
+        guard !busy else { again = true; return }
+        busy = true
+        let pid = NSRunningApplication.runningApplications(withBundleIdentifier: Self.bundleID).first?.processIdentifier
+        let maxAge = maxAge // (read here, on the main thread)
+        queue.async { [weak self] in
+            let items = self?.read(pid: pid, maxAge: maxAge)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                // nil = the database was busy or unreadable this time: keep what is shown.
+                if let items { self.onUpdate(items) }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                    self.busy = false
+                    if self.again { self.again = false; self.poll() }
+                }
+            }
+        }
+    }
+
+    /// Only what is open is listed: everything of the last 24 hours while the app runs, and a session that is
+    /// working whether it does or not (the `codex` command runs it).
+    static func isListed(_ item: Item, appOpen: Bool, cutoff: Date) -> Bool {
+        item.thinking || appOpen && item.lastActivity > cutoff
     }
 
     // MARK: - Reading
 
     private struct Chat { var title = ""; var date = Date.distantPast }
 
-    private func read(pid: pid_t?) -> [Item]? {
+    private func read(pid: pid_t?, maxAge: TimeInterval) -> [Item]? {
         let cutoff = Date().addingTimeInterval(-maxAge)
         let dbPath = codexHome.appendingPathComponent("sqlite/codex.db").path
         var chats: [String: Chat] = [:]
@@ -94,7 +138,7 @@ final class ChatGPTWatcher {
             items.append(Item(id: Self.idPrefix + id, title: "", thinking: true,
                               lastActivity: Date(), url: "https://chatgpt.com/c/\(id)", source: "ChatGPT"))
         }
-        return items + localSessions(since: cutoff, known: local)
+        return (items + localSessions(since: cutoff, known: local)).filter { Self.isListed($0, appOpen: pid != nil, cutoff: cutoff) }
     }
 
     /// Codex sessions that run on this Mac, from the app or from the `codex` command.
@@ -102,11 +146,16 @@ final class ChatGPTWatcher {
         let root = codexHome.appendingPathComponent("sessions")
         guard let files = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.contentModificationDateKey]) else { return [] }
         var items: [Item] = []
+        var read: [String: (modified: Date, turn: CodexTurn)] = [:]
+        defer { turns = read } // (files no longer looked at are forgotten)
         for case let file as URL in files where file.pathExtension == "jsonl" {
             guard let modified = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
                   modified > cutoff else { continue }
             let name = file.deletingPathExtension().lastPathComponent // rollout-<date>-<uuid>
-            guard name.count > 36, let last = lastTurn(in: file) else { continue }
+            guard name.count > 36 else { continue }
+            let cached = turns[file.path].flatMap { $0.modified == modified ? $0.turn : nil }
+            guard let last = cached ?? CodexRollout.turn(in: file) else { continue }
+            read[file.path] = (modified, last)
             let id = String(name.suffix(36))
             // A turn with no end and no writing for an hour was interrupted.
             let thinking = last.running && Date().timeIntervalSince(modified) < 3600
@@ -115,31 +164,10 @@ final class ChatGPTWatcher {
             let activity = min(last.date, known[id]?.date ?? last.date)
             guard thinking || activity > cutoff else { continue }
             items.append(Item(id: Self.idPrefix + id, title: known[id]?.title ?? "Codex session", thinking: thinking,
-                              lastActivity: activity, url: "codex://threads/\(id)", source: "Codex"))
+                              lastActivity: activity, url: "codex://threads/\(id)", source: "Codex",
+                              turn: last))
         }
         return items
-    }
-
-    /// The last "task started / complete / aborted" line, looking at the end of the file first.
-    private func lastTurn(in file: URL) -> (running: Bool, date: Date)? {
-        guard let handle = try? FileHandle(forReadingFrom: file), let size = try? handle.seekToEnd() else { return nil }
-        defer { try? handle.close() }
-        for window in [UInt64(256 << 10), UInt64(8 << 20)] {
-            try? handle.seek(toOffset: size > window ? size - window : 0)
-            guard let data = try? handle.readToEnd() else { return nil }
-            for line in data.split(separator: UInt8(ascii: "\n")).reversed() {
-                // Cheap check first: most lines are long messages we don't need to parse.
-                guard line.range(of: Data(#""event_msg""#.utf8)) != nil,
-                      let json = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
-                      json["type"] as? String == "event_msg",
-                      let type = (json["payload"] as? [String: Any])?["type"] as? String,
-                      ["task_started", "task_complete", "turn_aborted"].contains(type),
-                      let stamp = json["timestamp"] as? String, let when = Self.iso.date(from: stamp) else { continue }
-                return (type == "task_started", when)
-            }
-            if size <= window { break }
-        }
-        return nil
     }
 
     // MARK: - Helpers
