@@ -33,6 +33,8 @@ final class DoneWatcher {
     private var busy = false
     private var prepared: pid_t = 0
     private var agents: [Item] = [] // the last list seen: it stays when the window or its side list is hidden
+    private var listed: [Item] = [] // the same, as the side list says it
+    private var answered: [String: Date] = [:] // agents seen working though the list still shows what they asked
     private var mainWorking: Date? // when Done's own chat was last seen working
     private var rows: [String: AXUIElement] = [:]
     private var lastLog = ""
@@ -61,6 +63,8 @@ final class DoneWatcher {
 
     private func clear() {
         agents = []
+        listed = []
+        answered = [:]
         rows = [:]
         mainWorking = nil
         onChange([])
@@ -91,7 +95,7 @@ final class DoneWatcher {
     private func update(_ pages: [Page]) {
         for page in pages {
             if let list = Self.agents(in: page.buttons) {
-                agents = list.map(\.item)
+                listed = list.map(\.item)
                 rows = [:]
                 for row in list { rows[row.item.id] = row.element }
                 if let main = page.buttons.last(where: { DoneLabels.openDone.contains($0.label) || $0.label == "Done" }) {
@@ -100,8 +104,11 @@ final class DoneWatcher {
             }
             if page.path == "/bee/done" || page.path.hasPrefix("/bee/done/") {
                 mainWorking = page.openChatWorking ? Date() : nil
+            } else if page.path.hasPrefix("/bee/"), let open = Self.openAgent(in: page.buttons, of: listed) {
+                answered[open.id] = page.openChatWorking ? Date() : nil
             }
         }
+        agents = Self.withAnswers(listed, answered: &answered, now: Date())
         // Left while it worked: its end can't be seen, so stop claiming it works after 10 minutes.
         if let seen = mainWorking, Date().timeIntervalSince(seen) > 600 { mainWorking = nil }
 
@@ -112,6 +119,23 @@ final class DoneWatcher {
 
         guard !agents.isEmpty || mainWorking != nil || pages.contains(where: { !$0.buttons.isEmpty }) else { return }
         onChange([Item(id: Self.mainID, title: "Done", status: mainWorking != nil ? .thinking : .done)] + agents)
+    }
+
+    /// The agent whose chat is open: the chat has a button "<name> profile". (Its other buttons with an agent's name
+    /// say more than that, and the longest name wins, as one agent's name can be a part of another's.)
+    static func openAgent(in buttons: [Button], of agents: [Item]) -> Item? {
+        let labels = Set(buttons.map(\.label))
+        return agents.filter { agent in DoneLabels.profile.contains { labels.contains($0.replacingOccurrences(of: "{{name}}", with: agent.title)) } }
+            .max { $0.title.count < $1.title.count }
+    }
+
+    /// What an agent asked for stays in the side list until that very form is filled in, also when you answered with a
+    /// message and it went on. Its open chat shows that it works; once you leave the chat, that holds for 10 minutes
+    /// at most, as its end can't be seen, or until the list no longer says that it asks.
+    static func withAnswers(_ agents: [Item], answered: inout [String: Date], now: Date) -> [Item] {
+        let asking = Set(agents.filter { $0.status == .waiting }.map(\.id))
+        answered = answered.filter { asking.contains($0.key) && now.timeIntervalSince($0.value) <= 600 }
+        return agents.map { answered[$0.id] == nil ? $0 : Item(id: $0.id, title: $0.title, status: .thinking) }
     }
 
     /// The agents of the side list: "<name>. <status, or the last message>", each followed by its own two buttons,

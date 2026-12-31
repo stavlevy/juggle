@@ -147,6 +147,15 @@ final class AgentAppsTests: XCTestCase {
         XCTAssertEqual(rows["Old"]?.state, .done)
     }
 
+    /// After hours of moving between Spaces one window was met twice, and a bot at work showed as done.
+    func testAWindowMetTwiceStillSaysWhoWorks() {
+        let front: [AgentWindows.Row] = [.init(title: "Alta", state: .working), .init(title: "Todo", state: .done)]
+        let before: [AgentWindows.Row] = [.init(title: "Alta", state: .done), .init(title: "Old", state: .waiting)]
+        let rows = AgentWindows.byTitle(windows: [[], front, before])
+        XCTAssertEqual(rows.mapValues(\.state), ["Alta": .working, "Todo": .done, "Old": .waiting])
+        XCTAssertTrue(AgentWindows.byTitle(windows: [front + front]).isEmpty, "twins in one list can not be told apart")
+    }
+
     func testCursorChatWithAFormForSecretsNeedsYou() {
         let panel = AgentWindows.tabPanel, secret = AgentWindows.secretField
         let nodes = [node(5, panel, "Toys"), node(9, "AXButton", "Copy message"), node(9, secret, "Secret value"), node(8, "AXButton", "Save"),
@@ -176,5 +185,20 @@ final class AgentAppsTests: XCTestCase {
         let found = DoneWatcher.agents(in: labels.map { .init(label: $0, element: nil) }) ?? []
         XCTAssertEqual(found.map(\.item.title), ["Map", "Mail", "CRM", "Prep"])
         XCTAssertEqual(found.map(\.item.status), [.thinking, .waiting, .done, .thinking])
+    }
+
+    /// A bee that was answered with a message works on, though the side list still shows the form it asked with.
+    func testABeeThatWorksInItsOpenChatDoesNotNeedYou() {
+        let bees = [DoneWatcher.Item(id: "a", title: "Mail", status: .waiting), .init(id: "b", title: "Mail Doctor", status: .waiting),
+                    .init(id: "c", title: "CRM", status: .done)]
+        func open(_ labels: [String]) -> String? { DoneWatcher.openAgent(in: labels.map { .init(label: $0, element: nil) }, of: bees)?.id }
+        XCTAssertEqual(open(["Mail. Fill in: Code", "Reply to Mail Doctor: Draft: Hello", "Mail profile", "Stop"]), "a")
+        XCTAssertEqual(open(["Mail Doctor profile"]), "b")
+        XCTAssertNil(open(["Mail. Fill in: Code", "Options for Mail"]))
+
+        let now = Date()
+        var answered = ["a": now.addingTimeInterval(-60), "b": now.addingTimeInterval(-700), "c": now]
+        XCTAssertEqual(DoneWatcher.withAnswers(bees, answered: &answered, now: now).map(\.status), [.thinking, .waiting, .done])
+        XCTAssertEqual(Array(answered.keys), ["a"], "what no longer asks, or was left long ago, is forgotten")
     }
 }

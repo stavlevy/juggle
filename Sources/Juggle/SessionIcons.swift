@@ -10,27 +10,24 @@ struct ClaudeSpark: View {
     @Environment(\.rowsFolded) private var folded
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: still || reduceMotion || folded)) { timeline in
-            Canvas { context, size in
-                Self.drawRays(in: &context, size: size, time: still ? nil : timeline.date.timeIntervalSinceReferenceDate)
-            }
+        if still || reduceMotion || folded {
+            Canvas { context, size in Self.drawRays(in: &context, size: size) }
+        } else {
+            MovingRays()
         }
     }
 
-    /// The rays at time `time` (nil: standing still). A function of its own, with every type spelled out, so the compiler need not
+    /// The rays, standing still. A function of its own, with every type spelled out, so the compiler need not
     /// work the whole drawing out inside the view's body (it gave up: "unable to type-check this expression
     /// in reasonable time").
-    private static func drawRays(in context: inout GraphicsContext, size: CGSize, time: Double?) {
-        let t: Double = time ?? 0
+    private static func drawRays(in context: inout GraphicsContext, size: CGSize) {
         let center = CGPoint(x: size.width / 2, y: size.height / 2)
         let radius: Double = Double(min(size.width, size.height)) / 2
         let rays = 10
         let style = StrokeStyle(lineWidth: CGFloat(radius * 0.24), lineCap: .round)
         for i in 0..<rays {
-            let angle: Double = Double(i) / Double(rays) * 2 * .pi + t * 0.6
-            // A wave runs around the rays, so they stretch and shrink one after another.
-            let wave: Double = time == nil ? 0.8 : 0.5 + 0.5 * sin(t * 5 - Double(i) * 1.26)
-            let length: Double = radius * (0.5 + 0.5 * wave)
+            let angle: Double = Double(i) / Double(rays) * 2 * .pi
+            let length: Double = radius * 0.9
             let inner: Double = radius * 0.14
             let dx: Double = cos(angle), dy: Double = sin(angle)
             var ray = Path()
@@ -48,16 +45,32 @@ struct OpenAIKnot: View {
     @Environment(\.rowsFolded) private var folded
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: still || reduceMotion || folded)) { timeline in
-            let turn = still || reduceMotion ? 0 : timeline.date.timeIntervalSinceReferenceDate * 0.6
+        if still || reduceMotion || folded {
             Image(nsImage: Self.knot)
                 .resizable()
                 .renderingMode(.template)
                 .interpolation(.high)
                 .foregroundColor(.white.opacity(0.96))
-                .rotationEffect(.radians(turn.truncatingRemainder(dividingBy: 2 * .pi)))
+        } else {
+            TurningPicture(image: Self.whiteKnot)
         }
     }
+
+    /// The knot in the colour it is shown in, for Core Animation to turn.
+    private static let whiteKnot: CGImage? = {
+        let side = 96
+        guard let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        let frame = CGRect(x: 0, y: 0, width: side, height: side)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+        knot.draw(in: frame)
+        NSGraphicsContext.restoreGraphicsState()
+        context.setBlendMode(.sourceIn)
+        context.setFillColor(CGColor(gray: 1, alpha: 0.96))
+        context.fill(frame)
+        return context.makeImage()
+    }()
 
     private static let knot = NSImage(data: Data(svg.utf8)) ?? NSImage()
     private static let svg = """
@@ -140,8 +153,7 @@ struct AppFigure: View {
     }
 }
 
-/// The arc that runs round an icon while its session works. Core Animation turns it, outside Juggle's own process:
-/// drawn anew for every frame here, a few of them at once would keep the processor busy all day.
+/// The arc that runs round an icon while its session works.
 struct WorkingRing: View {
     let colour: Color
     let scale: CGFloat
@@ -159,61 +171,6 @@ struct WorkingRing: View {
             }
         }
         .frame(width: 30 * scale, height: 30 * scale)
-    }
-}
-
-private struct TurningArc: NSViewRepresentable {
-    let colour: NSColor
-    let lineWidth: CGFloat
-
-    func makeNSView(context: Context) -> ArcView { ArcView() }
-
-    func updateNSView(_ view: ArcView, context: Context) {
-        view.arc.strokeColor = colour.cgColor
-        view.arc.lineWidth = lineWidth
-    }
-
-    final class ArcView: NSView {
-        let arc = CAShapeLayer()
-
-        init() {
-            super.init(frame: .zero)
-            wantsLayer = true
-            layer?.masksToBounds = false // (half the stroke lies outside)
-            arc.fillColor = nil
-            arc.lineCap = .round
-            arc.strokeEnd = 0.3
-            layer?.addSublayer(arc)
-        }
-
-        @available(*, unavailable)
-        required init?(coder: NSCoder) { nil }
-
-        /// The mouse is the row's.
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-        override func layout() {
-            super.layout()
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            arc.bounds = CGRect(origin: .zero, size: bounds.size)
-            arc.position = CGPoint(x: bounds.midX, y: bounds.midY)
-            arc.path = CGPath(ellipseIn: arc.bounds, transform: nil)
-            CATransaction.commit()
-        }
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            arc.removeAllAnimations()
-            guard window != nil else { return }
-            let turn = CABasicAnimation(keyPath: "transform.rotation.z")
-            turn.fromValue = 0
-            turn.toValue = -2 * Double.pi
-            turn.duration = 1.6
-            turn.repeatCount = .infinity
-            turn.isRemovedOnCompletion = false
-            arc.add(turn, forKey: "turn")
-        }
     }
 }
 
@@ -248,7 +205,6 @@ struct StatusDot: View {
     var lifted = false
     /// Whose session it is.
     var app = AppMark.claude
-    @State private var animate = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.rowsFolded) private var folded
 
@@ -264,14 +220,10 @@ struct StatusDot: View {
             case .waiting:
                 // Violet is yours: the one solid icon in the column, and the only one that moves you. (It pulses
                 // from when it shows, and not while its group is folded.)
-                if !folded {
-                    Circle()
-                        .fill(Theme.violet.opacity(0.4))
-                        .scaleEffect(animate ? 1.4 : 1)
-                        .opacity(animate ? 0 : 1)
-                        .animation(reduceMotion ? nil : .easeOut(duration: 1.6).delay(1.2).repeatForever(autoreverses: false), value: animate)
-                        .onAppear { animate = true }
-                        .onDisappear { animate = false }
+                if !folded && !reduceMotion {
+                    PulsingHalo(colour: NSColor(Theme.violet.opacity(0.4)))
+                        .frame(width: size * PulsingHalo.reach, height: size * PulsingHalo.reach)
+                        .frame(width: size, height: size) // (it spreads past the icon, which stays its size)
                 }
                 Bead(top: Color(hex: 0x9580FF), bottom: Color(hex: 0x6040E8),
                      rimTop: .white.opacity(0.4), rimBottom: .white.opacity(0.02))

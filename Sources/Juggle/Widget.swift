@@ -185,6 +185,11 @@ struct JuggleMark: View {
     /// How many sessions are working right now.
     var working: Int
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// (Set by the pictures drawn off screen, which show no Core Animation.)
+    @Environment(\.rowsFolded) private var folded
+
+    /// The balls' time per second of the clock's.
+    static let speed = 0.85
 
     /// Thickness of the path when the mark is drawn this wide.
     static func lineWidth(for width: CGFloat) -> CGFloat { max(width * 0.05, 1.3) }
@@ -203,14 +208,14 @@ struct JuggleMark: View {
     ]
 
     var body: some View {
-        let active = working > 0
-        // 30 frames a second: the balls move slowly, and each frame is a pass over the whole window.
-        // With Reduce Motion they are drawn where they are and stay there.
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !active || reduceMotion)) { timeline in
+        // With Reduce Motion the balls are drawn where they are and stay there.
+        let still = reduceMotion || folded
+        ZStack {
             Canvas { context, size in
-                Self.draw(in: &context, size: size, working: working,
-                          time: timeline.date.timeIntervalSinceReferenceDate * 0.85, tails: !reduceMotion) { Self.pace($0) }
+                Self.draw(in: &context, size: size, working: still ? working : 0,
+                          time: Date().timeIntervalSinceReferenceDate * Self.speed, tails: !reduceMotion) { Self.pace($0) }
             }
+            if !still && working > 0 { JugglingBalls(count: min(working, Self.colours)) }
         }
     }
 
