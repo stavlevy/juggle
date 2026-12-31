@@ -176,7 +176,7 @@ final class SessionStore: ObservableObject {
     var accounts = AccountBook()
     var desktopWatcher: DesktopWatcher?
     private var chatGPTWatcher: ChatGPTWatcher?
-    private var agentAppsWatcher: AgentAppsWatcher?
+    var agentAppsWatcher: AgentAppsWatcher?
     var doneWatcher: DoneWatcher?
     private var editorWatcher: EditorWatcher?
 
@@ -212,6 +212,7 @@ final class SessionStore: ObservableObject {
             UserDefaults.standard.set(watchDesktop, forKey: "watchDesktop")
             desktopWatcher?.setEnabled(watchDesktop)
             doneWatcher?.setEnabled(watchDesktop)
+            agentAppsWatcher?.watchWindows(watchDesktop)
             editorWatcher?.setEnabled(watchDesktop)
         }
     }
@@ -282,6 +283,7 @@ final class SessionStore: ObservableObject {
         chatGPTWatcher?.start()
         agentAppsWatcher = AgentAppsWatcher(maxAge: reach.age) { [weak self] in self?.applyAgentApps($0) }
         agentAppsWatcher?.start()
+        if watchDesktop { agentAppsWatcher?.watchWindows(true) }
     }
 
     var waitingCount: Int { sessions.filter { $0.status == .waiting }.count }

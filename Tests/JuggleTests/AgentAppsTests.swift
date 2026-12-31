@@ -67,4 +67,54 @@ final class AgentAppsTests: XCTestCase {
     func testHalfWrittenFileIsNotARecord() {
         XCTAssertNil(GrokBotRecords.parse(Data("\"x.roster.last-roster\"{\"value\":{\"ro".utf8)))
     }
+
+    // MARK: - The apps' side lists
+
+    private func node(_ depth: Int, _ role: String, _ label: String) -> AgentWindows.Node { .init(depth: depth, role: role, label: label) }
+
+    func testBotRowSaysWhetherItWorks() {
+        let nodes = [node(5, "AXButton", "Search"), node(6, "AXButton", "Alta, Working"), node(6, "AXButton", "Alta Center, Main Bot, Unread activity, Working"),
+                     node(6, "AXButton", "Todo, Needs attention"), node(6, "AXButton", "Working"), node(6, "AXButton", "\u{5E9}\u{5E4}\u{5D4}, \u{5E2}\u{5D5}\u{5D1}\u{5D3}")]
+        let rows = AgentWindows.byTitle(AgentWindows.bots(in: nodes, names: ["Alta", "Alta Center", "Todo", "Working", "\u{5E9}\u{5E4}\u{5D4}"]))
+        XCTAssertEqual(rows.count, 5)
+        XCTAssertEqual(rows["Alta"]?.state, .working)
+        XCTAssertEqual(rows["Alta Center"]?.state, .working)
+        XCTAssertEqual(rows["Todo"]?.state, .waiting)
+        XCTAssertEqual(rows["Working"]?.state, .done, "its name, not its state")
+        XCTAssertEqual(rows["\u{5E9}\u{5E4}\u{5D4}"]?.state, .working, "in Hebrew")
+    }
+
+    func testCursorRowTakesTheStateInsideIt() {
+        let nodes = [node(3, "AXButton", "New Chat"), node(3, "AXButton", "Port it"), node(5, "AXImage", "In progress"), node(5, "AXImage", "Cloud Agent"),
+                     node(3, "AXButton", "Old"), node(5, "AXImage", "Completed, unread"), node(6, "AXImage", "Merged pull request"),
+                     node(3, "AXButton", "Twin"), node(5, "AXImage", "In progress"), node(3, "AXButton", "Twin"), node(5, "AXImage", "Error")]
+        let rows = AgentWindows.byTitle(AgentWindows.agents(in: nodes))
+        XCTAssertEqual(Set(rows.keys), ["Port it", "Old"], "two of one title can not be told apart")
+        XCTAssertEqual(rows["Port it"]?.state, .working)
+        XCTAssertEqual(rows["Old"]?.state, .done)
+    }
+
+    func testWindowDecidesOverTheFiles() throws {
+        try write("roster.last-roster", ["rows": [bot("busy", minutesAgo: 3), bot("idle", minutesAgo: 1)]])
+        // A message on the way, and work that goes on after it.
+        try write("transcript.replicas.busy", ["entries": [["kind": "send-message", "timestampMs": ms(minutesAgo: 3)]]])
+        try write("transcript.replicas.idle", ["entries": [["kind": "message", "role": "user", "timestampMs": ms(minutesAgo: 1)]]])
+        let old = CursorIndex.Agent(id: "bc-1", title: "Old", lastActivity: now.addingTimeInterval(-90 * 3600))
+        let list = AgentAppsWatcher.items(grok: GrokBotRecords(folder: folder).read(), cursor: [old],
+                                          seen: .init(bots: ["BUSY": .working, "IDLE": .done], agents: ["Old": .working, "New": .working, "Never": .done]),
+                                          lastWorked: ["Old": now, "New": now], cutoff: now.addingTimeInterval(-24 * 3600), now: now)
+        let found = Dictionary(uniqueKeysWithValues: list.map { ($0.id, $0.state) })
+        XCTAssertEqual(found, ["grokbot-busy": .working, "grokbot-idle": .done, "cursor-agent-bc-1": .working, "cursor-agent-window-New": .working])
+    }
+
+    func testDoneListsEveryBee() {
+        let labels = ["New bee or hive", "Hide sidebar", "Done",
+                      "Map. Thinking\u{2026}, shared team bee, Unread", "Unpin Map", "Options for Map",
+                      "Mail. Draft: Re: hello, shared team bee", "Pin Mail", "Options for Mail",
+                      "CRM. , shared team bee", "Pin CRM", "Options for CRM",
+                      "Prep. Working on 3 things", "Pin Prep", "Options for Prep", "Open Birthday Bee", "Add Birthday Bee", "More"]
+        let found = DoneWatcher.agents(in: labels.map { .init(label: $0, element: nil) }) ?? []
+        XCTAssertEqual(found.map(\.item.title), ["Map", "Mail", "CRM", "Prep"])
+        XCTAssertEqual(found.map(\.item.status), [.thinking, .waiting, .done, .thinking])
+    }
 }

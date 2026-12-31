@@ -13,7 +13,7 @@ extension SessionStore {
         list.removeAll { $0.isAgentApp && !ids.contains($0.id) }
         var notices: [Session] = []
         for item in items {
-            let status: SessionStatus = item.working ? .thinking : .done
+            let status: SessionStatus = item.working ? .thinking : item.state == .waiting ? .waiting : .done
             let title = item.title.isEmpty ? "\(item.source) agent" : item.title
             if let i = list.firstIndex(where: { $0.id == item.id }) {
                 var s = list[i]
@@ -23,7 +23,7 @@ extension SessionStore {
                     s.status = status
                     s.since = now
                     s.lastUpdate = now
-                } else if !item.working, item.lastActivity > s.lastUpdate {
+                } else if status == .done, item.lastActivity > s.lastUpdate {
                     s.since = item.lastActivity
                     s.lastUpdate = item.lastActivity
                 }
@@ -34,8 +34,8 @@ extension SessionStore {
                     s.unseen = false
                 }
                 list[i] = s
-            } else if item.working || !(dismissed[item.id].map { $0 >= item.lastActivity } ?? false) {
-                let since = item.working ? now : item.lastActivity
+            } else if status != .done || !(dismissed[item.id].map { $0 >= item.lastActivity } ?? false) {
+                let since = status != .done ? now : item.lastActivity
                 var s = Session(id: item.id, title: title, cwd: "", appBundle: item.bundleID,
                                 termProgram: "", status: status, since: since, lastUpdate: since)
                 s.titleSource = .claude
@@ -53,9 +53,10 @@ extension SessionStore {
 
     /// Opens a bot or agent in its own app.
     func openAgentApp(_ s: Session) {
+        if s.url.isEmpty { agentAppsWatcher?.press(s.id) }
         // By path when it runs: another copy (an installer disk image, for example) can have the same bundle id.
         let app = NSRunningApplication.runningApplications(withBundleIdentifier: s.appBundle).first
-        run("/usr/bin/open", (app?.bundleURL.map { ["-a", $0.path] } ?? ["-b", s.appBundle]) + [s.url])
+        run("/usr/bin/open", (app?.bundleURL.map { ["-a", $0.path] } ?? ["-b", s.appBundle]) + (s.url.isEmpty ? [] : [s.url]))
     }
 
     // MARK: - Done

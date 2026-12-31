@@ -95,7 +95,7 @@ final class DoneWatcher {
                 agents = list.map(\.item)
                 rows = [:]
                 for row in list { rows[row.item.id] = row.element }
-                if let main = page.buttons.last(where: { DoneLabels.openDone.contains($0.label) }) {
+                if let main = page.buttons.last(where: { DoneLabels.openDone.contains($0.label) || $0.label == "Done" }) {
                     rows[Self.mainID] = main.element
                 }
             }
@@ -115,13 +115,28 @@ final class DoneWatcher {
         onChange([Item(id: Self.mainID, title: "Done", status: mainWorking != nil ? .thinking : .done)] + agents)
     }
 
-    /// The agents are the buttons between "Open your chat with Done" and "New bee". nil: no list in this window.
+    /// The agents of the side list: "<name>. <status, or the last message>", each followed by its own two buttons,
+    /// "Pin <name>" and "Options for <name>". nil: no list in this window.
     static func agents(in buttons: [Button]) -> [(item: Item, element: AXUIElement?)]? {
+        let rows = buttons.indices.dropLast(2).filter { i in
+            guard let dot = buttons[i].label.range(of: ". ") else { return false }
+            let name = buttons[i].label[..<dot.lowerBound]
+            return !name.isEmpty && buttons[i + 1].label.contains(name) && buttons[i + 2].label.contains(name)
+        }.map { buttons[$0] }
+        return rows.isEmpty ? olderAgents(in: buttons) : items(rows)
+    }
+
+    /// Before those buttons: what is between "Open your chat with Done" and "New bee".
+    private static func olderAgents(in buttons: [Button]) -> [(item: Item, element: AXUIElement?)]? {
         guard let end = buttons.firstIndex(where: { DoneLabels.newAgent.contains($0.label) }),
               let start = buttons[..<end].lastIndex(where: { DoneLabels.openDone.contains($0.label) || $0.label == "Done" })
         else { return nil }
+        return items(Array(buttons[(start + 1)..<end]))
+    }
+
+    private static func items(_ buttons: [Button]) -> [(item: Item, element: AXUIElement?)] {
         var seen: [String: Int] = [:]
-        return buttons[(start + 1)..<end].compactMap { button in
+        return buttons.compactMap { button in
             guard !button.label.isEmpty else { return nil }
             // When the side list is narrow it has names only, and no status.
             let dot = button.label.range(of: ". ")
@@ -137,8 +152,12 @@ final class DoneWatcher {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         // "Working on 3 things" → "Working on {{count}} things"
         let general = text.replacingOccurrences(of: #"\p{Nd}+"#, with: "{{count}}", options: .regularExpression)
-        if DoneLabels.working.contains(text) || DoneLabels.working.contains(general) { return .thinking }
-        return DoneLabels.waiting.contains(text) ? .waiting : .done
+        // Notes can follow: "Thinking…, shared team bee, Unread".
+        func says(_ labels: Set<String>, _ text: String) -> Bool {
+            labels.contains(text) || labels.contains { text.hasPrefix($0 + ", ") }
+        }
+        if says(DoneLabels.working, text) || says(DoneLabels.working, general) { return .thinking }
+        return says(DoneLabels.waiting, text) || DoneLabels.asks.contains(where: text.hasPrefix) ? .waiting : .done
     }
 
     // MARK: - Reading the window
