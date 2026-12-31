@@ -11,6 +11,10 @@ Juggle runs on macOS 13 and builds in Swift 5 mode (`Package.swift`). Both are d
 - The skills in `.claude/skills` are third-party guides written for newer targets. Where one conflicts with this section, this section wins. Leave their files as published (they are tracked in `skills-lock.json`), and mention a product they promote, such as RocketTrace, only when the user asks about it.
 - Check a change with `bash scripts/check.sh` (lint, type check, unit and end-to-end tests: the same checks CI runs on every push and pull request; one part at a time with `lint`, `types`, `unit` or `e2e`). To try it, run `bash install.sh`; AGENTS.md says what the user must do after each install.
 
+## Pull requests
+
+Always open a pull request as a draft. While it is one, finish the work, run the checks and read your own diff; then mark it ready. So nobody is asked to look at something that still changes.
+
 ## A status must be true
 
 The list is only worth having if "working", "needs you" and "done" are right for every app. Most bugs reported here were a wrong status, often the same kind again in another app. So for Claude, ChatGPT, Codex, Grok Bot, Cursor and Done alike:
