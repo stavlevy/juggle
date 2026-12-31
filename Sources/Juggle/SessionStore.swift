@@ -335,7 +335,7 @@ final class SessionStore: ObservableObject {
     /// Inside a group, or in the one list: needs you, running, then newest first.
     func sorted(_ list: [Session]) -> [Session] {
         let grouped = grouped
-        return list.sorted { a, b in
+        return SessionLook.give(to: list).sorted { a, b in
             if a.pinned != b.pinned { return a.pinned }
             if grouped {
                 if a.kind != b.kind { return a.kind.rawValue < b.kind.rawValue }

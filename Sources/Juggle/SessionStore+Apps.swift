@@ -19,6 +19,7 @@ extension SessionStore {
                 var s = list[i]
                 let before = s.status
                 s.title = title
+                if let look = item.look { s.look = look }
                 if before != status {
                     s.status = status
                     s.since = now
@@ -42,6 +43,7 @@ extension SessionStore {
                 s.url = item.url
                 s.sourceOverride = item.source
                 s.failed = item.failed
+                s.look = item.look
                 s.pinned = takePin(item.id)
                 list.append(s)
             }

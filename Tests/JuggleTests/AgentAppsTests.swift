@@ -218,4 +218,12 @@ final class AgentAppsTests: XCTestCase {
         XCTAssertTrue(DoneWatcher.saysMore(than: bees, in: buttons(["Mail. Working"])))
         XCTAssertEqual(["Done", "Done, Unread", "Done is working", "Mail"].map(DoneWatcher.opensDone), [true, true, false, false])
     }
+
+    func testABotKeepsTheColourAndShapeItHasInItsApp() {
+        XCTAssertEqual(GrokBotRecords.look(colour: "blue", shape: "wedge"), "blue wedge")
+        XCTAssertEqual(GrokBotRecords.look(colour: "black", shape: ""), "black blob")
+        XCTAssertNil(GrokBotRecords.look(colour: "", shape: ""), "a new bot has none")
+        XCTAssertEqual(SessionLook("brown heart").shape, "heart")
+        XCTAssertNil(SessionLook("brown").shape)
+    }
 }
