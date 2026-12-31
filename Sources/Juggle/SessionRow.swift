@@ -69,7 +69,7 @@ struct SessionRow: View, Equatable {
         Button(action: action) {
             HStack(spacing: Metrics.symbolGap) {
                 StatusDot(status: session.status, size: Metrics.symbol, unseen: session.unseen, failed: session.failed,
-                          lifted: (hovering || selected) && !compact, openAI: session.isOpenAI, workingIcon: AppIcon.working(for: session))
+                          lifted: (hovering || selected) && !compact, app: AppMark(session))
                     .id(session.status) // restart the animation when the status changes
                     // A new state comes in over the old one instead of replacing it in one frame.
                     .transition(.scale(scale: 0.8).combined(with: .opacity))

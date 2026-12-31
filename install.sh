@@ -34,8 +34,11 @@ done
 # (Juggle quits the ordinary way when asked, to save its list first. One that does not answer is stopped.)
 pkill -9 -x Juggle >/dev/null 2>&1 || true
 # Each build is a new app to macOS, so an old Accessibility switch no longer applies to it.
-# Clear it, so the app can ask cleanly (only matters if "Watch Claude desktop chats" is on).
-tccutil reset Accessibility "$BUNDLE_ID" >/dev/null 2>&1 || true
+# Clear it, so the app can ask cleanly (only matters if "Watch Claude desktop chats" is on). Signed with your
+# own certificate (JUGGLE_SIGN_IDENTITY, see scripts/bundle.sh) it stays the same app, and so does the switch.
+if [ -z "${JUGGLE_SIGN_IDENTITY:-}" ]; then
+  tccutil reset Accessibility "$BUNDLE_ID" >/dev/null 2>&1 || true
+fi
 if [ "${1:-}" = "--watch-desktop" ]; then
   defaults write "$BUNDLE_ID" watchDesktop -bool true
 fi

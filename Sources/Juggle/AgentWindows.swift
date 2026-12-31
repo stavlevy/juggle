@@ -5,7 +5,8 @@ import ApplicationServices
 enum AgentState: Equatable { case working, waiting, failed, done }
 
 /// The side lists of Grok Bot and Cursor, through macOS Accessibility (the same switch as the Claude app): the only
-/// place on this Mac that says whether a bot or agent works right now. Only the list is read, never the chat beside it.
+/// place on this Mac that says whether a bot or agent works right now. Only the list is read, not the chat beside it;
+/// of the chat open in Cursor just whether it has a form for secrets, which the list does not say (never what is in it).
 final class AgentWindows {
     /// What the lists say, by the name or title of the row.
     struct Seen: Equatable {
@@ -30,6 +31,9 @@ final class AgentWindows {
     /// A row that is out of sight (window closed, list folded) keeps "working" and "needs you" for this long.
     static let holds: TimeInterval = 600
 
+    /// An agent of Cursor that asked for secrets keeps "needs you" for this long while its chat is not open.
+    static let asksFor: TimeInterval = 24 * 3600
+
     private final class App {
         let bundleID: String
         var pid: pid_t = 0
@@ -37,6 +41,8 @@ final class AgentWindows {
         var windows: [AXUIElement] = []
         var last: [String: (state: AgentState, at: Date)] = [:]
         var elements: [String: AXUIElement] = [:]
+        /// Agents whose chat has a form for secrets, and when it was last seen.
+        var asked: [String: Date] = [:]
         init(_ bundleID: String) { self.bundleID = bundleID }
     }
 
@@ -74,15 +80,32 @@ final class AgentWindows {
         }
     }
 
-    /// A row of Cursor is a button with the title, and in it an image with the state.
+    /// A row of Cursor is a button with the title, and in it an image with the state. (Up to the next button: a
+    /// heading, "Repositories", has the rows of its whole section under it.)
     static func agents(in nodes: [Node]) -> [Row] {
         nodes.indices.compactMap { i in
             guard nodes[i].role == kAXButtonRole else { return nil }
-            let inside = nodes[(i + 1)...].prefix { $0.depth > nodes[i].depth }
+            let inside = nodes[(i + 1)...].prefix { $0.depth > nodes[i].depth && $0.role != kAXButtonRole }
             guard let state = inside.lazy.filter({ $0.role == kAXImageRole }).compactMap({ agentStates[$0.label] }).first else { return nil }
             return Row(title: nodes[i].label, state: state, element: nodes[i].element)
         }
     }
+
+    /// The chats open in Cursor's window, by title, and whether each has a form for secrets to fill in. Its row in the
+    /// list says "Completed" all the same. `nodes`: the panels, buttons and secret fields of the chat side.
+    static func openChats(in nodes: [Node]) -> [String: Bool] {
+        var chats: [String: Bool] = [:]
+        for i in nodes.indices where nodes[i].role == tabPanel && !nodes[i].label.isEmpty {
+            let inside = nodes[(i + 1)...].prefix { $0.depth > nodes[i].depth }
+            // (Folded, the form is a button.)
+            let asks = inside.contains { $0.role == secretField || $0.role == kAXButtonRole && $0.label.hasPrefix("Add app secrets") }
+            chats[nodes[i].label] = asks || chats[nodes[i].label] ?? false
+        }
+        return chats
+    }
+
+    static let tabPanel = "AXTabPanel"
+    static let secretField = kAXSecureTextFieldSubrole as String
 
     /// Two rows with one title can not be told apart: nothing is said about either.
     static func byTitle(_ rows: [Row]) -> [String: Row] {
@@ -123,6 +146,7 @@ final class AgentWindows {
             app.windows = []
             app.last = [:]
             app.elements = [:]
+            app.asked = [:]
             return [:]
         }
         let root = AXUIElementCreateApplication(running.processIdentifier)
@@ -135,7 +159,8 @@ final class AgentWindows {
         app.windows = listed + app.windows.filter { old in
             !listed.contains { CFEqual($0, old) } && Self.values(old, [kAXRoleAttribute])[0] is String
         }
-        let nodes = app.windows.flatMap(Self.nodes)
+        var chat: [Node] = []
+        let nodes = app.windows.flatMap { Self.nodes(of: $0, readsChat: app.bundleID == CursorIndex.bundleID, chat: &chat) }
         // An app of this kind builds the tree only once asked to; asking again does no harm.
         if nodes.count < 5 { AXUIElementSetAttributeValue(root, "AXManualAccessibility" as CFString, kCFBooleanTrue) }
 
@@ -145,23 +170,43 @@ final class AgentWindows {
             seen[title] == nil && [.working, .waiting].contains(old.state) && now.timeIntervalSince(old.at) < Self.holds
         }
         for (title, row) in seen { app.last[title] = (row.state, now) }
-        return app.last.mapValues(\.state)
+        guard app.bundleID == CursorIndex.bundleID else { return app.last.mapValues(\.state) }
+
+        let open = Self.openChats(in: chat)
+        app.asked = app.asked.filter { title, at in
+            open[title] == nil && seen[title]?.state != .working && now.timeIntervalSince(at) < Self.asksFor
+        }
+        for (title, asks) in open where asks { app.asked[title] = now }
+        return app.last.mapValues(\.state).merging(app.asked.mapValues { _ in .waiting }) { $1 }
     }
 
-    private static func nodes(of window: AXUIElement) -> [Node] {
+    /// `chat`: of the chat side, only its panels, buttons and secret fields (see `openChats`).
+    private static func nodes(of window: AXUIElement, readsChat: Bool, chat: inout [Node]) -> [Node] {
         var nodes: [Node] = []
         var visited = 0
-        func walk(_ el: AXUIElement, _ depth: Int) {
+        var found: [Node] = []
+        func walk(_ el: AXUIElement, _ depth: Int, inChat: Bool = false) {
             guard visited < 4000, depth < 60 else { return }
             visited += 1
             let v = values(el, [kAXRoleAttribute, kAXSubroleAttribute, kAXDescriptionAttribute, kAXTitleAttribute, kAXChildrenAttribute])
-            // (The chat itself.)
-            if v[1] as? String == "AXLandmarkMain" { return }
+            let isChat = v[1] as? String == "AXLandmarkMain"
+            if isChat, !readsChat { return }
+            let inChat = inChat || isChat
             let label = [v[2] as? String, v[3] as? String].compactMap { $0 }.first { !$0.isEmpty } ?? ""
-            if !label.isEmpty { nodes.append(Node(depth: depth, role: v[0] as? String ?? "", label: label, element: el)) }
-            for child in v[4] as? [AXUIElement] ?? [] { walk(child, depth + 1) }
+            let role = v[0] as? String ?? "", subrole = v[1] as? String ?? ""
+            if inChat {
+                if [tabPanel, secretField].contains(subrole) {
+                    found.append(Node(depth: depth, role: subrole, label: label))
+                } else if role == kAXButtonRole {
+                    found.append(Node(depth: depth, role: role, label: label))
+                }
+            } else if !label.isEmpty {
+                nodes.append(Node(depth: depth, role: role, label: label, element: el))
+            }
+            for child in v[4] as? [AXUIElement] ?? [] { walk(child, depth + 1, inChat: inChat) }
         }
         walk(window, 0)
+        chat += found
         return nodes
     }
 

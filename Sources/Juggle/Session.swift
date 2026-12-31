@@ -81,6 +81,9 @@ struct Session: Identifiable, Equatable, Codable {
     /// What it asks you or is doing right now ("Allow Bash: npm test?", "Editing RateLimiter.swift"), when
     /// its hooks said so. In memory only: never saved, searched or logged (see `LiveText`).
     @MemoryOnly var live: LiveText?
+    /// Its turn is over, but Claude goes on when what it runs in the background ends: it counts as working
+    /// until then, or until this moment.
+    @MemoryOnly var backgroundUntil: Date?
 
     /// The live text that fits the state it is in: an ask only while it needs you, an activity only while it
     /// works. Anything else shows the plain status word.
