@@ -51,6 +51,9 @@ final class SessionReachTests: XCTestCase {
         XCTAssertFalse(past(twoDaysAgo, .threeDays))
         XCTAssertFalse(past(twoDaysAgo, .week))
         XCTAssertTrue(past(desktopSession(lastActive: 8 * day), .week))
+        var lookedAt = twoDaysAgo
+        lookedAt.lastUpdate = now
+        XCTAssertTrue(past(lookedAt, .day), "looking at it does not keep it")
     }
 
     /// Working, running, or shown in a window: it stays, however old.
@@ -58,5 +61,18 @@ final class SessionReachTests: XCTestCase {
         XCTAssertFalse(past(desktopSession(lastActive: 8 * day, status: .thinking), .day))
         XCTAssertFalse(past(desktopSession(lastActive: 8 * day), .day, live: ["local_1"]))
         XCTAssertFalse(past(desktopSession(lastActive: 8 * day), .day, shown: ["local_1"]))
+    }
+
+    /// An agent of Done's never seen at work, or not for longer than the list reaches, is not listed.
+    func testAnAgentAtRestLeavesUnlessItWorkedLately() {
+        func rested(_ s: Session) -> Bool { SessionStore.restedLong(s, age: SessionReach.day.age, now: now) }
+        var never = desktopSession(lastActive: 0)
+        never.since = .distantPast
+        XCTAssertTrue(rested(never))
+        XCTAssertTrue(rested(desktopSession(lastActive: 2 * day)))
+        XCTAssertFalse(rested(desktopSession(lastActive: day / 2)))
+        XCTAssertFalse(rested(desktopSession(lastActive: 2 * day, status: .waiting)))
+        never.pinned = true
+        XCTAssertFalse(rested(never))
     }
 }

@@ -70,7 +70,8 @@ extension SessionStore {
         let ids = Set(items.map(\.id))
         let gone = list.filter { $0.id.hasPrefix(DoneWatcher.idPrefix) && !ids.contains($0.id) }
         keepPins(of: gone)
-        list.removeAll { $0.id.hasPrefix(DoneWatcher.idPrefix) && !ids.contains($0.id) }
+        for s in gone { doneBefore[s.id] = s }
+        list.removeAll { $0.id.hasPrefix(DoneWatcher.idPrefix) && (!ids.contains($0.id) || Self.restedLong($0, age: reach.age, now: now)) }
         for item in items {
             if let i = list.firstIndex(where: { $0.id == item.id }) {
                 guard list[i].status != item.status else { continue }
@@ -78,19 +79,39 @@ extension SessionStore {
                 list[i].since = now
                 list[i].lastUpdate = now
                 list[i].note = nil
-            } else if item.status != .done || dismissed[item.id] == nil {
-                // Not working when first seen: since when is not known, so it says "Idle" and goes below the rest.
-                let idle = item.status == .done
-                var s = Session(id: item.id, title: item.title, cwd: "", appBundle: DoneWatcher.bundleID,
-                                termProgram: "", status: item.status, since: idle ? .distantPast : now, lastUpdate: now)
-                s.titleSource = .claude
-                s.sourceOverride = "Done"
-                s.note = idle ? "Idle" : nil
+            } else if item.status == .done {
+                // Done lists every agent there is. One at rest is listed only if it was seen at work before (or is
+                // pinned): one never seen at work did nothing to tell of.
+                guard dismissed[item.id] == nil else { continue }
+                let pinned = takePin(item.id)
+                let before = doneBefore[item.id].flatMap { Self.restedLong($0, age: reach.age, now: now) ? nil : $0 }
+                guard pinned || before != nil else { continue }
+                var s = before ?? row(for: item, since: .distantPast, now: now)
+                if s.status != .done { s.since = now }
+                s.status = .done
+                s.pinned = pinned
+                s.note = before == nil ? "Idle" : nil // (since when is not known)
+                list.append(s)
+            } else {
+                var s = row(for: item, since: now, now: now)
                 s.pinned = takePin(item.id)
                 list.append(s)
             }
         }
         let result = sorted(list)
         if result != sessions { sessions = result }
+    }
+
+    private func row(for item: DoneWatcher.Item, since: Date, now: Date) -> Session {
+        var s = Session(id: item.id, title: item.title, cwd: "", appBundle: DoneWatcher.bundleID,
+                        termProgram: "", status: item.status, since: since, lastUpdate: now)
+        s.titleSource = .claude
+        s.sourceOverride = "Done"
+        return s
+    }
+
+    /// An agent of Done's at rest for longer than the list reaches, or never seen at work.
+    static func restedLong(_ s: Session, age: TimeInterval, now: Date) -> Bool {
+        s.status == .done && !s.pinned && now.timeIntervalSince(s.since) > age
     }
 }

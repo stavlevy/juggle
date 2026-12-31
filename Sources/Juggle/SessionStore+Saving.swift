@@ -78,6 +78,7 @@ extension SessionStore {
         }
         // The rows listed at quitting come back when their tab or window reports, finished or not, if it does
         // soon: one that doesn't was closed while Juggle was away.
+        for s in all where s.id.hasPrefix(DoneWatcher.idPrefix) { doneBefore[s.id] = s }
         restorable = Set(all.map(\.id)).subtracting(dismissed.keys)
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.restoreGrace) { [weak self] in self?.restorable = [] }
         sessions = sorted(list)

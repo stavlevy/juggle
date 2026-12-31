@@ -49,4 +49,24 @@ final class OnlyWorkingTests: XCTestCase {
         s.desktopKey = "desktop-window-1"
         XCTAssertNil(SessionStore.admitted([s], before: [row("desktop-window-1", .thinking)], restorable: []))
     }
+
+    /// With 24 hours or more, a finished session is listed if it is known to have worked, not for being opened.
+    func testAFinishedSessionJoinsOnlyIfItWorked() {
+        let list = [row("web-opened", .done), row("web-worked", .done)]
+        let kept = SessionStore.admitted(list, before: [], restorable: []) { $0.id == "web-worked" }
+        XCTAssertEqual(kept?.map(\.id), ["web-worked"])
+    }
+
+    /// Opening a session writes to its file: the last message says when it worked.
+    func testATranscriptSaysWhenItLastWorked() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("juggle-\(UUID().uuidString).jsonl")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try """
+        {"type":"user","message":{"role":"user","content":"Plan"},"timestamp":"2026-01-02T10:00:00.000Z"}
+        {"type":"assistant","message":{"role":"assistant","content":[]},"timestamp":"2026-01-02T10:05:00.500Z"}
+        {"type":"user","isMeta":true,"message":{"role":"user","content":"x"},"timestamp":"2026-01-09T08:00:00.000Z"}
+        {"type":"cost-state","timestamp":"2026-01-09T08:00:00.000Z"}
+        """.write(to: file, atomically: true, encoding: .utf8)
+        XCTAssertEqual(TranscriptInfo.read(file).lastMessage, Date(timeIntervalSince1970: 1_767_348_300.5))
+    }
 }
