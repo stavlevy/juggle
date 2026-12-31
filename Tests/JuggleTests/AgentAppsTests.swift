@@ -110,7 +110,7 @@ final class AgentAppsTests: XCTestCase {
     }
 
     func testDoneListsEveryBee() {
-        let labels = ["New bee or hive", "Hide sidebar", "Done",
+        let labels = ["New bee", "Hide sidebar", "Done",
                       "Map. Thinking\u{2026}, shared team bee, Unread", "Unpin Map", "Options for Map",
                       "Mail. Draft: Re: hello, shared team bee", "Pin Mail", "Options for Mail",
                       "CRM. , shared team bee", "Pin CRM", "Options for CRM",

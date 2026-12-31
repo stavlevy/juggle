@@ -2,8 +2,7 @@ import AppKit
 import ApplicationServices
 
 /// Lists the agents of Alta's Done app through macOS Accessibility (the same switch as the Claude desktop app).
-/// Done keeps everything on its server, but its side list shows every agent with its status, so that is what is
-/// read here: "<name>. <status, or the last message>". Done's own chat has no status in that list; whether it works
+/// Its side list shows every agent with its status, so that is what is read here: "<name>. <status, or the last message>". Done's own chat has no status in that list; whether it works
 /// is only known while that chat is open.
 final class DoneWatcher {
     static let bundleID = "com.altahq.done.desktop"
