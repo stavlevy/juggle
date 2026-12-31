@@ -73,8 +73,10 @@ final class AgentAppsTests: XCTestCase {
     private func node(_ depth: Int, _ role: String, _ label: String) -> AgentWindows.Node { .init(depth: depth, role: role, label: label) }
 
     func testBotRowSaysWhetherItWorks() {
-        let nodes = [node(5, "AXButton", "Search"), node(6, "AXButton", "Alta, Working"), node(6, "AXButton", "Alta Center, Main Bot, Unread activity, Working"),
-                     node(6, "AXButton", "Todo, Needs attention"), node(6, "AXButton", "Working"), node(6, "AXButton", "\u{5E9}\u{5E4}\u{5D4}, \u{5E2}\u{5D5}\u{5D1}\u{5D3}")]
+        let nodes = [node(5, "AXButton", "Search"), node(6, "AXButton", "Alta, Working"),
+                     node(6, "AXButton", "Alta Center, Main Bot, Unread activity, Working"),
+                     node(6, "AXButton", "Todo, Needs attention"), node(6, "AXButton", "Working"),
+                     node(6, "AXButton", "\u{5E9}\u{5E4}\u{5D4}, \u{5E2}\u{5D5}\u{5D1}\u{5D3}")]
         let rows = AgentWindows.byTitle(AgentWindows.bots(in: nodes, names: ["Alta", "Alta Center", "Todo", "Working", "\u{5E9}\u{5E4}\u{5D4}"]))
         XCTAssertEqual(rows.count, 5)
         XCTAssertEqual(rows["Alta"]?.state, .working)
