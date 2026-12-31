@@ -118,7 +118,7 @@ struct StatusDot: View {
                 Image(nsImage: workingIcon ?? NSImage())
                     .resizable()
                     .interpolation(.high)
-                    .aspectRatio(contentMode: .fit)
+                    .scaledToFit()
                     .frame(width: 30 * scale, height: 30 * scale)
             case .thinking:
                 // Orange is Claude's: a warm disc, and Claude's spark turning in it.
