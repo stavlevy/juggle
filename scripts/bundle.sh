@@ -40,10 +40,17 @@ cp -R chrome-extension "$APP/Contents/Resources/chrome-extension"
 # services: only a sandboxed app uses them, and Juggle isn't sandboxed. That changes the framework, so it
 # is signed again (for this Mac; release.sh signs it with the Developer ID).
 FRAMEWORK="$APP/Contents/Frameworks/Sparkle.framework"
+# (Signed badly, the app may lose its Accessibility switch: with a certificate of your own, say so and stop.)
+sign() {
+  codesign --force --sign "${JUGGLE_SIGN_IDENTITY:--}" "$1" >/dev/null 2>&1 && return
+  [ -z "${JUGGLE_SIGN_IDENTITY:-}" ] && return
+  echo "Could not sign $1 with \"$JUGGLE_SIGN_IDENTITY\"." >&2
+  exit 1
+}
 rm -rf "$FRAMEWORK"
 ditto "$BIN/Sparkle.framework" "$FRAMEWORK"
 rm -rf "$FRAMEWORK/XPCServices" "$FRAMEWORK/Versions/B/XPCServices"
-codesign --force --sign - "$FRAMEWORK" >/dev/null 2>&1 || true
+sign "$FRAMEWORK"
 
 UPDATES=""
 if [ -n "${SPARKLE_FEED_URL:-}" ] && [ -n "${SPARKLE_PUBLIC_KEY:-}" ]; then
@@ -72,6 +79,8 @@ $UPDATES
 </plist>
 PLIST
 # Signed for this Mac only ("ad hoc"); release.sh signs it again with a Developer ID when there is one.
+# With JUGGLE_SIGN_IDENTITY, a code signing certificate in your keychain (a self-made one will do), macOS knows
+# the next build as the same app, and the Accessibility switch stays on when you install it.
 # (Sparkle comes signed by its makers; the app's own signature is made around it.)
-codesign --force --sign - "$APP" >/dev/null 2>&1 || true
+sign "$APP"
 touch "$APP" # so Finder and System Settings pick up the icon
