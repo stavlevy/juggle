@@ -146,14 +146,6 @@ final class AgentAppsWatcher {
     static func items(grok: GrokBotRecords.Found, cursor: [CursorIndex.Agent], seen: AgentWindows.Seen = .init(),
                       lastWorked: [String: Date] = [:], cutoff: Date, now: Date) -> [Item] {
         var items: [Item] = []
-        for bot in grok.bots where !bot.hidden {
-            let asked = grok.unanswered[bot.id].map { now.timeIntervalSince($0) < botPatience } ?? false
-            let state = seen.bots[bot.name] ?? (asked ? .working : .done)
-            guard state != .done || bot.lastActivity > cutoff else { continue }
-            items.append(Item(id: GrokBotRecords.idPrefix + bot.id, title: bot.name, state: state,
-                              lastActivity: bot.lastActivity, url: "grokbot://app/v1/agent?id=\(bot.id)",
-                              source: "Grok Bot", bundleID: GrokBotRecords.bundleID, read: !bot.unread))
-        }
         var agents = Dictionary(cursor.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         for state in grok.cloudAgents.values { // (the index can be hours behind; Grok Bot knows newer ones)
             let known = agents[state.id]
@@ -172,6 +164,20 @@ final class AgentAppsWatcher {
             guard [.working, .waiting].contains(state) || lastActivity > cutoff else { continue }
             items.append(Item(id: CursorIndex.idPrefix + agent.id, title: agent.title, state: state, lastActivity: lastActivity,
                               url: CursorIndex.link(to: agent.id), source: "Cursor", bundleID: CursorIndex.bundleID))
+        }
+        let working = Set(items.filter(\.working).map { String($0.id.dropFirst(CursorIndex.idPrefix.count)) })
+        for bot in grok.bots where !bot.hidden {
+            let asked = grok.unanswered[bot.id].map { now.timeIntervalSince($0) < botPatience } ?? false
+            var state = seen.bots[bot.name] ?? (asked ? .working : .done)
+            // (Its list stops marking a question once you have looked at it, answered or not.)
+            if state == .done, let question = grok.questions[bot.id], question > cutoff { state = .waiting }
+            // Its work goes on in Cursor: the bot itself rests until its agent is done.
+            let helps = grok.helpers[bot.id]?.contains { working.contains($0.key) && $0.value > cutoff } ?? false
+            if state == .done, helps { state = .working }
+            guard state != .done || bot.lastActivity > cutoff else { continue }
+            items.append(Item(id: GrokBotRecords.idPrefix + bot.id, title: bot.name, state: state,
+                              lastActivity: bot.lastActivity, url: "grokbot://app/v1/agent?id=\(bot.id)",
+                              source: "Grok Bot", bundleID: GrokBotRecords.bundleID, read: !bot.unread))
         }
         // New ones that are not in the index yet: from when they are first seen at work.
         for (title, state) in rows {
@@ -196,10 +202,14 @@ final class GrokBotRecords {
         var bots: [Bot] = []
         /// Bots whose chat ends with a message to them, and when it was sent.
         var unanswered: [String: Date] = [:]
+        /// Bots that asked you something you have not answered, and when.
+        var questions: [String: Date] = [:]
+        /// The Cursor cloud agents each bot gave work to and has not heard back from, and when it last wrote to them.
+        var helpers: [String: [String: Date]] = [:]
         var cloudAgents: [String: CloudAgent] = [:]
     }
     enum Record {
-        case bots([Bot]), chat(bot: String, unanswered: Date?), cloudAgents([CloudAgent]), other
+        case bots([Bot]), chat(bot: String, unanswered: Date?, question: Date?, helpers: [String: Date]), cloudAgents([CloudAgent]), other
     }
 
     private let folder: URL
@@ -227,7 +237,10 @@ final class GrokBotRecords {
         for (_, record) in records.values {
             switch record {
             case .bots(let bots): found.bots += bots
-            case .chat(let bot, let since): found.unanswered[bot] = since
+            case .chat(let bot, let since, let question, let helpers):
+                found.unanswered[bot] = since
+                found.questions[bot] = question
+                found.helpers[bot] = helpers
             case .cloudAgents(let agents): for a in agents { found.cloudAgents[a.id] = a }
             case .other: break
             }
@@ -247,7 +260,8 @@ final class GrokBotRecords {
 
         if isChat {
             let bot = name.components(separatedBy: ".transcript.replicas.").last ?? ""
-            return .chat(bot: bot, unanswered: unanswered(value["entries"] as? [[String: Any]] ?? []))
+            let entries = value["entries"] as? [[String: Any]] ?? []
+            return .chat(bot: bot, unanswered: unanswered(entries), question: question(entries), helpers: helpers(entries))
         }
         if name.hasSuffix(".roster.last-roster") {
             return .bots((value["rows"] as? [[String: Any]] ?? []).compactMap { row in
@@ -267,9 +281,35 @@ final class GrokBotRecords {
     /// When the chat ends with a message to the bot (yours, or another bot's), the time it was sent.
     private static func unanswered(_ entries: [[String: Any]]) -> Date? {
         let last = entries.last { ["message", "send-message", "user-attachment"].contains($0["kind"] as? String ?? "") }
-        guard let last else { return nil }
-        let toBot = last["kind"] as? String == "user-attachment" || last["role"] as? String == "user"
-        return toBot ? date(last["timestampMs"]) : nil
+        return last.flatMap { isToBot($0) ? date($0["timestampMs"]) : nil }
+    }
+
+    private static func isToBot(_ entry: [String: Any]) -> Bool {
+        entry["kind"] as? String == "user-attachment" || entry["role"] as? String == "user"
+    }
+
+    /// The cloud agents that owe the bot an answer, by id, and when it last wrote to them.
+    private static func helpers(_ entries: [[String: Any]]) -> [String: Date] {
+        var helpers: [String: Date] = [:]
+        for entry in entries {
+            if let answered = (entry["fromAgent"] as? [String: Any])?["id"] as? String { helpers[answered] = nil }
+            guard let agent = entry["toAgent"] as? [String: Any], agent["kind"] as? String == "cloud-agent",
+                  let id = agent["id"] as? String, let at = date(entry["timestampMs"]) else { continue }
+            helpers[id] = at
+        }
+        return helpers
+    }
+
+    /// When the bot asked something with answers to pick from, and it is still open: neither answered nor skipped,
+    /// and you wrote nothing to the bot since (its agents may have).
+    private static func question(_ entries: [[String: Any]]) -> Date? {
+        let sinceYou = entries.reversed().prefix { !isToBot($0) || $0["fromAgent"] != nil }
+        let open = sinceYou.first { entry in
+            guard let message = entry["message"] as? [String: Any], message["type"] as? String == "widget",
+                  let widget = message["widget"] as? [String: Any], widget["options"] is [Any] else { return false }
+            return entry["respondedValue"] == nil && entry["widgetSkipped"] as? Bool != true
+        }
+        return open.flatMap { date($0["timestampMs"]) }
     }
 
     private static func date(_ ms: Any?) -> Date? { (ms as? Double).map { Date(timeIntervalSince1970: $0 / 1000) } }

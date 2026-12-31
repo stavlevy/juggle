@@ -47,6 +47,56 @@ final class AgentAppsTests: XCTestCase {
         XCTAssertEqual(found["grokbot-asked"]?.url, "grokbot://app/v1/agent?id=asked")
     }
 
+    func testBotNeedsYouWhileItsQuestionIsOpen() throws {
+        let ids = ["open", "said", "heard", "picked", "skipped", "moved", "works", "old"]
+        try write("roster.last-roster", ["rows": ids.map { bot($0, minutesAgo: 1) }])
+        func ask(_ more: [String: Any] = [:], minutesAgo: Double = 20) -> [String: Any] {
+            let widget: [String: Any] = ["prompt": "Start now?", "options": [["label": "Yes"], ["label": "Show me first"]]]
+            return ["kind": "send-message", "timestampMs": ms(minutesAgo: minutesAgo), "message": ["type": "widget", "widget": widget]]
+                .merging(more) { $1 }
+        }
+        let text: [String: Any] = ["kind": "send-message", "timestampMs": ms(minutesAgo: 5), "message": ["type": "text", "content": "So?"]]
+        let mine: [String: Any] = ["kind": "message", "role": "user", "timestampMs": ms(minutesAgo: 40)]
+        try write("transcript.replicas.open", ["entries": [mine, ask()]])
+        try write("transcript.replicas.said", ["entries": [ask(), text]])
+        try write("transcript.replicas.heard", ["entries": [ask(), mine.merging(["fromAgent": ["id": "bc-1"]]) { $1 }, text]])
+        try write("transcript.replicas.picked", ["entries": [ask(["respondedValue": "Yes"])]])
+        try write("transcript.replicas.skipped", ["entries": [ask(["widgetSkipped": true])]])
+        try write("transcript.replicas.moved", ["entries": [ask(), mine, text]])
+        try write("transcript.replicas.works", ["entries": [ask()]])
+        try write("transcript.replicas.old", ["entries": [ask(minutesAgo: 3000)]])
+        // (The side list marks none of them once you have looked.)
+        let seen = AgentWindows.Seen(bots: Dictionary(uniqueKeysWithValues: ids.map { ($0.uppercased(), $0 == "works" ? .working : .done) }))
+        let list = AgentAppsWatcher.items(grok: GrokBotRecords(folder: folder).read(), cursor: [], seen: seen,
+                                          cutoff: now.addingTimeInterval(-24 * 3600), now: now)
+        let states = Dictionary(uniqueKeysWithValues: list.map { (String($0.id.dropFirst(GrokBotRecords.idPrefix.count)), $0.state) })
+        XCTAssertEqual(states, ["open": .waiting, "said": .waiting, "heard": .waiting, "picked": .done, "skipped": .done, "moved": .done,
+                                "works": .working, "old": .done])
+    }
+
+    func testBotWorksWhileTheAgentItGaveWorkToDoes() throws {
+        let ids = ["waits", "heard", "idle", "asks"]
+        try write("roster.last-roster", ["rows": ids.map { bot($0, minutesAgo: 1) }])
+        func to(_ agent: String) -> [String: Any] {
+            ["kind": "message", "role": "assistant", "timestampMs": ms(minutesAgo: 9), "toAgent": ["id": agent, "kind": "cloud-agent"]]
+        }
+        let back: [String: Any] = ["kind": "message", "role": "user", "timestampMs": ms(minutesAgo: 8), "fromAgent": ["id": "bc-run"]]
+        let told: [String: Any] = ["kind": "send-message", "timestampMs": ms(minutesAgo: 7)]
+        let ask = told.merging(["message": ["type": "widget", "widget": ["options": [["label": "Yes"]]]]]) { $1 }
+        try write("transcript.replicas.waits", ["entries": [back, to("bc-run"), told]])
+        try write("transcript.replicas.heard", ["entries": [to("bc-run"), back, told]])
+        try write("transcript.replicas.idle", ["entries": [to("bc-done"), told]])
+        try write("transcript.replicas.asks", ["entries": [to("bc-run"), ask]])
+        try write("cloud-agents.infos", ["entries": [("bc-run", "running"), ("bc-done", "finished")].map { id, status in
+            ["persistedAt": ms(minutesAgo: 1), "info": ["bcId": id, "name": id, "status": status, "lastActivityAtMs": ms(minutesAgo: 1)]]
+        }])
+        let found = items()
+        XCTAssertEqual(found["grokbot-waits"]?.state, .working)
+        XCTAssertEqual(found["grokbot-heard"]?.state, .done, "its agent answered; what it does now is for someone else")
+        XCTAssertEqual(found["grokbot-idle"]?.state, .done)
+        XCTAssertEqual(found["grokbot-asks"]?.state, .waiting, "a question to you goes first")
+    }
+
     func testCursorAgentTakesItsStateFromGrokBot() throws {
         func agent(_ id: String, _ status: String, heard: Double) -> [String: Any] {
             ["persistedAt": ms(minutesAgo: heard), "info": ["bcId": id, "name": id, "status": status, "lastActivityAtMs": ms(minutesAgo: heard)]]
@@ -87,13 +137,21 @@ final class AgentAppsTests: XCTestCase {
     }
 
     func testCursorRowTakesTheStateInsideIt() {
-        let nodes = [node(3, "AXButton", "New Chat"), node(3, "AXButton", "Port it"), node(5, "AXImage", "In progress"), node(5, "AXImage", "Cloud Agent"),
+        let nodes = [node(3, "AXButton", "New Chat"), node(1, "AXButton", "Repositories"),
+                     node(3, "AXButton", "Port it"), node(5, "AXImage", "In progress"), node(5, "AXImage", "Cloud Agent"),
                      node(3, "AXButton", "Old"), node(5, "AXImage", "Completed, unread"), node(6, "AXImage", "Merged pull request"),
                      node(3, "AXButton", "Twin"), node(5, "AXImage", "In progress"), node(3, "AXButton", "Twin"), node(5, "AXImage", "Error")]
         let rows = AgentWindows.byTitle(AgentWindows.agents(in: nodes))
         XCTAssertEqual(Set(rows.keys), ["Port it", "Old"], "two of one title can not be told apart")
         XCTAssertEqual(rows["Port it"]?.state, .working)
         XCTAssertEqual(rows["Old"]?.state, .done)
+    }
+
+    func testCursorChatWithAFormForSecretsNeedsYou() {
+        let panel = AgentWindows.tabPanel, secret = AgentWindows.secretField
+        let nodes = [node(5, panel, "Toys"), node(9, "AXButton", "Copy message"), node(9, secret, "Secret value"), node(8, "AXButton", "Save"),
+                     node(5, panel, "Folded"), node(9, "AXButton", "Add app secrets (3)"), node(5, panel, "Plain"), node(9, "AXButton", "Save")]
+        XCTAssertEqual(AgentWindows.openChats(in: nodes), ["Toys": true, "Folded": true, "Plain": false])
     }
 
     func testWindowDecidesOverTheFiles() throws {
